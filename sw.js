@@ -1,5 +1,5 @@
-const CACHE = 'gadwelny-v4';
-const FILES = ['./', 'index.html', 'styles.css', 'i18n.js', 'app.js', 'manifest.webmanifest',
+const CACHE = 'gadwelny-v14';
+const FILES = ['./', 'index.html', 'styles.css', 'i18n.js', 'moods.js', 'morning.js', 'backup.js', 'prayer.js', 'habits.js', 'app.js', 'map.js', 'manifest.webmanifest',
   'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'favicon-32.png'];
 
 self.addEventListener('install', (e) => {
@@ -18,6 +18,24 @@ self.addEventListener('fetch', (e) => {
   e.respondWith(
     fetch(e.request)
       .then((res) => { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); return res; })
-      .catch(() => caches.match(e.request))
+      .catch(() => caches.match(e.request, { ignoreSearch: true }))
   );
+});
+
+// Meeting reminder: opens the meeting link.
+// Stage reminder: its ✅ button confirms in the background if the app is still running;
+// tapping the reminder itself confirms and brings the app up.
+self.addEventListener('notificationclick', (e) => {
+  const data = e.notification.data || {};
+  e.notification.close();
+  if (data.url) { e.waitUntil(self.clients.openWindow(data.url)); return; }
+  const stage = e.action || data.stage || '';
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+    const client = list[0];
+    if (client) {
+      if (stage) client.postMessage({ confirm: stage, key: data.key, ago: data.ago || 0 });
+      return e.action ? undefined : client.focus();
+    }
+    return self.clients.openWindow(stage ? `./?confirm=${stage}&d=${data.key}&ago=${data.ago || 0}` : './');
+  }));
 });

@@ -3,7 +3,7 @@
 /* ============ Data ============ */
 
 const STORE_KEY = 'gadwelny.v1';
-const TYPE_ICON = { work: '💼', school: '🎒', gym: '🏋️', outing: '☕', errand: '🛍️', other: '📌' };
+const TYPE_ICON = { work: '💼', online: '💻', school: '🎒', gym: '🏋️', outing: '☕', errand: '🛍️', other: '📌' };
 const MODE_ICON = { car: '🚘', ride: '📱', transit: '🚇', none: '🏠' };
 const LEG_MODES = ['microbus', 'metro', 'bus', 'monorail', 'tuktuk', 'walk'];
 const DAY_PRESETS = {           /* 0 = Sunday … 6 = Saturday */
@@ -23,6 +23,13 @@ const ACCENTS = {
   teal:   { light: ['#0f766e', '#ccfbf1'], dark: ['#5eead4', '#0f2b2a'] },
   maroon: { light: ['#9f1239', '#ffe4e6'], dark: ['#fda4af', '#3a1420'] },
 };
+/* Schedule tab icon: a blank calendar. The 📅 emoji shows a fixed date (17) on many phones. */
+const CALENDAR_ICON = `<svg class="cal" viewBox="0 0 24 24" width="22" height="22">
+  <rect x="2.5" y="4" width="19" height="17.5" rx="3" fill="#fff" stroke="#1e3a8a" stroke-width="1.6"/>
+  <path d="M2.5 7a3 3 0 0 1 3-3h13a3 3 0 0 1 3 3v2.5h-19z" fill="#1e3a8a"/>
+  <path d="M7.5 2.5v3M16.5 2.5v3" stroke="#1e3a8a" stroke-width="1.8" stroke-linecap="round"/>
+  <g fill="#93c5fd"><rect x="6" y="12" width="3" height="2.6" rx=".6"/><rect x="10.5" y="12" width="3" height="2.6" rx=".6"/><rect x="15" y="12" width="3" height="2.6" rx=".6"/>
+  <rect x="6" y="16.3" width="3" height="2.6" rx=".6"/><rect x="10.5" y="16.3" width="3" height="2.6" rx=".6" fill="#f59e0b"/><rect x="15" y="16.3" width="3" height="2.6" rx=".6"/></g></svg>`;
 const THEME_ORDER = ['auto', 'light', 'dark'];
 const THEME_ICON = { auto: '📱', light: '☀️', dark: '🌙' };
 const RIDE_APPS = [
@@ -40,6 +47,9 @@ const DEFAULT_STATE = {
     name: '',
     prepMin: 45,
     bufferMin: 10,
+    meetRemindMin: 10,
+    prayerMethod: 'auto',
+    prayerWhere: 'current',
     mode: 'ride',
     maxPrice: 120,
     home: { label: '', lat: null, lng: null },
@@ -51,6 +61,8 @@ const DEFAULT_STATE = {
     transitMin: 75,
   },
   activities: [],
+  habits: [],
+  habitLog: {},
   legs: [],
   rides: { date: '', entries: {} },
   override: { date: '', mode: '' },
@@ -87,6 +99,11 @@ let currentView = 'home';
 function t(key, vars) {
   const dict = I18N[state.settings.lang] || I18N.ar;
   let s = dict[key] ?? I18N.ar[key] ?? key;
+  const moods = typeof MOODS !== 'undefined' && (MOODS[state.settings.lang] || MOODS.ar);
+  if (moods && Array.isArray(moods[key])) {
+    s = pickMood(moods[key], key, vars);
+    vars = { name: state.settings.name, ...vars };
+  }
   if (vars) s = s.replace(/\{(\w+)\}/g, (m, k) => (vars[k] ?? m));
   return s;
 }
@@ -116,7 +133,7 @@ function applyLangAndTheme() {
   tb.setAttribute('aria-label', `${t('themeLabel')}: ${t('theme' + theme[0].toUpperCase() + theme.slice(1))}`);
   tb.title = tb.getAttribute('aria-label');
 
-  $('#tabs').innerHTML = [['home', '⏰'], ['schedule', '📅'], ['trip', '🚗'], ['settings', '⚙️']]
+  $('#tabs').innerHTML = [['home', '⏰'], ['schedule', CALENDAR_ICON], ['trip', '🚗'], ['settings', '⚙️']]
     .map(([v, ico]) => `<button data-view="${v}"><span class="ico" aria-hidden="true">${ico}</span>${h('nav_' + v)}</button>`).join('');
   buildActivityForm();
 }
@@ -151,6 +168,9 @@ function fmt(min) {
 const nowMin = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
 const dateKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const shortDate = (d) => d.toLocaleDateString(state.settings.lang === 'ar' ? 'ar-EG' : 'en-GB', { day: 'numeric', month: 'long' });
+/** "Good morning" from 4 AM to noon, "Good evening" the rest of the day. */
+const greetWord = () => { const hr = new Date().getHours(); return t(hr >= 4 && hr < 12 ? 'gMorning' : 'gEvening'); };
 const num = (v, fallback = 0) => { const n = Number(v); return Number.isFinite(n) && v !== '' ? n : fallback; };
 
 function esc(s) {
@@ -319,9 +339,10 @@ function $(sel, root = document) { return root.querySelector(sel); }
 
 function render() {
   const s = state.settings;
-  $('#greeting').textContent = s.name ? t('greet', { name: s.name }) : t('appName');
+  const hr = new Date().getHours();
+  $('#greeting').textContent = s.name ? t(hr >= 4 && hr < 12 ? 'greetMorning' : 'greet', { g: greetWord(), name: s.name }) : t('appName');
   const d = new Date();
-  $('#today-label').textContent = `${dayName(d.getDay())} ${d.toLocaleDateString(s.lang === 'ar' ? 'ar-EG' : 'en-GB', { day: 'numeric', month: 'long' })}`;
+  $('#today-label').textContent = `${dayName(d.getDay())} ${shortDate(d)}`;
   document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.view === currentView));
   document.querySelectorAll('.view').forEach((v) => { v.hidden = v.id !== `view-${currentView}`; });
   ({ home: renderHome, schedule: renderSchedule, trip: renderTrip, settings: renderSettings })[currentView]();
@@ -333,7 +354,7 @@ function renderHome() {
   const el = $('#view-home');
   const s = state.settings;
   const up = upcomingPlan();
-  let html = '';
+  let html = morningCard() + meetingCard();
 
   if (!s.accentChosen) {
     html += `<div class="card"><h3>${h('pickColor')}</h3>
@@ -368,14 +389,19 @@ function renderHome() {
       </div>`;
   }
 
+  html += backupReminder();
   const now = new Date();
   const today = activitiesOn(now);
   html += `<h2>${h('todaySchedule')}</h2><div class="card">`;
   html += today.length ? today.map((a) => activityRow(a, now.getDay())).join('') : `<p class="muted">${h('nothingToday')}</p>`;
   html += '</div>';
+  html += habitsCard();
   el.innerHTML = html;
 
   bindAccentPicker(el);
+  bindMorning(el);
+  bindBackup(el);
+  bindHabits(el);
   const qw = $('#quick-work', el);
   if (qw) qw.onclick = () => openActivity(null);
 }
@@ -388,6 +414,7 @@ function activityRow(a, dow) {
     <div class="grow"><div>${esc(a.title)}${a.wake ? ` <span class="pill ok">${h('alarmAnchor')}</span>` : ''}</div>
       <div class="muted small">${esc(placeOf(a).label)} · ${MODE_ICON[mode]} ${h('mode_' + mode)}</div></div>
     <span class="muted small nowrap">${fmt(toMin(tm.start))}${tm.end ? ' - ' + fmt(toMin(tm.end)) : ''}</span>
+    ${safeLink(a.link) ? `<a class="btn mini join" href="${esc(safeLink(a.link))}" target="_blank" rel="noopener">${h('join')}</a>` : ''}
   </div>`;
 }
 
@@ -398,11 +425,15 @@ function renderSchedule() {
     const d = addDays(new Date(), i);
     const acts = activitiesOn(d);
     const title = i === 0 ? t('today') : i === 1 ? t('tomorrow') : dayName(d.getDay());
-    html += `<h2 class="cap">${esc(title)} <span class="muted small">${esc(dayName(d.getDay()))}</span></h2>`;
+    const date = shortDate(d);
+    const sub = i < 2 ? `${dayName(d.getDay())} ${date}` : date;
+    html += `<h2 class="cap">${esc(title)} <span class="muted small">${esc(sub)}</span></h2>`;
     html += `<div class="card">${acts.length ? acts.map((a) => activityRow(a, d.getDay())).join('') : `<p class="muted">${h('freeDay')}</p>`}</div>`;
   }
+  html += habitsSection();
   el.innerHTML = html;
   $('#add-activity', el).onclick = () => openActivity(null);
+  bindHabits(el);
 }
 
 function renderTrip() {
@@ -552,7 +583,10 @@ function renderSettings() {
   const loc = (key) => `<div class="card"><h3>${h(key + 'Card')}</h3>
       <label>${h('placeName')}<input data-loc="${key}" value="${esc(s[key].label)}" placeholder="${h(key + 'Default')}"></label>
       <p class="muted small" style="margin-top:6px">${s[key].lat != null ? h('pinned', { c: `${s[key].lat.toFixed(4)}, ${s[key].lng.toFixed(4)}` }) : h('notPinned')}</p>
-      <button class="block" data-locate="${key}">${h(key === 'work' ? 'useLocWork' : 'useLoc')}</button>
+      <div class="btn-row">
+        <button class="primary" data-map="${key}">${h('pickOnMap')}</button>
+        <button data-locate="${key}">${h('imThere')}</button>
+      </div>
       <p class="error" data-loc-error="${key}" hidden></p></div>`;
   const seg = (name, options, current) => `<div class="seg" role="radiogroup">${options.map(([v, label]) =>
     `<button role="radio" aria-checked="${v === current}" class="${v === current ? 'on' : ''}" data-${name}="${v}">${label}</button>`).join('')}</div>`;
@@ -573,7 +607,8 @@ function renderSettings() {
       <div class="row2">
         <label>${h('prepMin')}${numInput('prepMin', s.prepMin)}</label>
         <label>${h('bufferMin')}${numInput('bufferMin', s.bufferMin)}</label>
-      </div></div>
+      </div>
+      <label>${h('meetRemindMin')}${numInput('meetRemindMin', s.meetRemindMin)}</label></div>
     <div class="card"><h3>${h('commute')}</h3>
       <label>${h('usualMode')}
         <select data-setting-text="mode">${['car', 'ride', 'transit'].map((m) => `<option value="${m}" ${s.mode === m ? 'selected' : ''}>${h('mode_' + m)}</option>`).join('')}</select></label>
@@ -581,12 +616,14 @@ function renderSettings() {
       <div class="row2">
         ${['carMin', 'parkMin', 'rideMin', 'rideWait', 'transitMin'].map((k) => `<label>${h(k)}${numInput(k, s[k])}</label>`).join('')}
       </div></div>
+    ${backupCard()}
     <p class="muted small" style="text-align:center;margin:10px 0">${h('privacy')}</p>`;
 
   const el = $('#view-settings');
   el.querySelectorAll('[data-lang]').forEach((b) => b.onclick = () => setLang(b.dataset.lang));
   el.querySelectorAll('[data-theme]').forEach((b) => b.onclick = () => setTheme(b.dataset.theme));
   bindAccentPicker(el);
+  bindBackup(el);
   el.querySelectorAll('[data-setting]').forEach((inp) => inp.onchange = () => {
     state.settings[inp.dataset.setting] = num(inp.value, state.settings[inp.dataset.setting]); saveState();
   });
@@ -596,18 +633,24 @@ function renderSettings() {
   el.querySelectorAll('[data-loc]').forEach((inp) => inp.onchange = () => {
     state.settings[inp.dataset.loc].label = inp.value.trim(); saveState();
   });
+  el.querySelectorAll('[data-map]').forEach((b) => b.onclick = () => {
+    const place = state.settings[b.dataset.map];
+    openMapPicker(place, (r) => {
+      place.lat = r.lat; place.lng = r.lng;
+      if (!place.label && r.label) place.label = r.label;
+      saveState(); render();
+    });
+  });
   el.querySelectorAll('[data-locate]').forEach((b) => b.onclick = () => {
     const key = b.dataset.locate;
     const err = el.querySelector(`[data-loc-error="${key}"]`);
-    if (!navigator.geolocation) { err.textContent = t('noGeo'); err.hidden = false; return; }
+    err.hidden = true;
     b.textContent = t('locating');
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        state.settings[key].lat = pos.coords.latitude; state.settings[key].lng = pos.coords.longitude;
-        saveState(); render();
-      },
-      () => { err.textContent = t('geoFail'); err.hidden = false; b.textContent = t('retryLoc'); },
-      { enableHighAccuracy: true, timeout: 15000 });
+    locate((c) => {
+      state.settings[key].lat = c.latitude; state.settings[key].lng = c.longitude;
+      rememberLoc(c.latitude, c.longitude);
+      saveState(); render();
+    }, (why) => { err.textContent = t(why); err.hidden = false; b.textContent = t('retryLoc'); });
   });
 }
 
@@ -624,6 +667,8 @@ function buildActivityForm() {
     <h2 id="activity-dialog-title"></h2>
     <label>${h('actName')}<input name="title" placeholder="${h('actNamePh')}"></label>
     <label>${h('type')}<select name="type">${opts(Object.keys(TYPE_ICON), 'type_')}</select></label>
+    <label id="link-wrap" hidden>${h('meetLink')}<input name="link" type="url" inputmode="url" dir="ltr" placeholder="${h('meetLinkPh')}">
+      <span class="muted small">${h('meetLinkHint')}</span></label>
     <fieldset class="days"><legend>${h('daysLabel')}</legend>
       <div class="presets">${Object.keys(DAY_PRESETS).map((k) => `<button type="button" class="mini" data-days="${k}">${h('preset_' + k)}</button>`).join('')}</div>
       <div id="days-picker">${t('days').map((n, i) => `<label><input type="checkbox" name="day" value="${i}"> ${esc(n)}</label>`).join('')}</div>
@@ -643,7 +688,10 @@ function buildActivityForm() {
     <div id="place-label-wrap" hidden>
       <label>${h('placeLabel')}<input name="placeLabel"></label>
       <p class="muted small" id="place-pin-status" style="margin-top:6px"></p>
-      <button type="button" class="block" id="place-pin">${h('pinHere')}</button>
+      <div class="btn-row">
+        <button type="button" class="primary" id="place-map">${h('pickOnMap')}</button>
+        <button type="button" id="place-pin">${h('imThere')}</button>
+      </div>
     </div>
     <label>${h('howGoAct')}<select name="mode">
       <option value="default">${h('modeDefault')}</option>${opts(['car', 'ride', 'transit', 'none'], 'mode_')}
@@ -658,17 +706,20 @@ function buildActivityForm() {
     </div>`;
   form.place.onchange = () => { placeTouched = true; syncPlace(); };
   form.type.onchange = () => {
-    if (!placeTouched) form.place.value = form.type.value === 'work' ? 'work' : 'other';
+    const online = form.type.value === 'online';
+    if (!placeTouched) form.place.value = online ? 'home' : form.type.value === 'work' ? 'work' : 'other';
+    if (online && form.mode.value === 'default') form.mode.value = 'none';
     syncPlace();
   };
+  $('#place-map').onclick = () => openMapPicker(draftPin, (r) => {
+    draftPin = { lat: r.lat, lng: r.lng };
+    if (!form.placeLabel.value.trim() && r.label) form.placeLabel.value = r.label;
+    syncPlace();
+  });
   $('#place-pin').onclick = () => {
     const status = $('#place-pin-status');
-    if (!navigator.geolocation) { status.textContent = t('noGeo'); return; }
     status.textContent = t('locating');
-    navigator.geolocation.getCurrentPosition(
-      (pos) => { draftPin = { lat: pos.coords.latitude, lng: pos.coords.longitude }; syncPlace(); },
-      () => { status.textContent = t('geoFail'); },
-      { enableHighAccuracy: true, timeout: 15000 });
+    locate((c) => { draftPin = { lat: c.latitude, lng: c.longitude }; syncPlace(); }, (why) => { status.textContent = t(why); });
   };
   $('#activity-cancel').onclick = () => dlg.close();
   $('#activity-delete').onclick = () => {
@@ -684,6 +735,7 @@ let placeTouched = false;
 let draftPin = null;
 
 function syncPlace() {
+  $('#link-wrap').hidden = form.type.value !== 'online' && !form.link.value;
   const other = form.place.value === 'other';
   $('#place-label-wrap').hidden = !other;
   if (!other) return;
@@ -725,6 +777,7 @@ function openActivity(id, preset = {}) {
   };
   $('#activity-dialog-title').textContent = t(id ? 'editActivity' : 'newActivity');
   form.title.value = a.title; form.type.value = a.type; form.start.value = a.start; form.end.value = a.end || '';
+  form.link.value = a.link || '';
   form.place.value = a.place; form.placeLabel.value = a.placeLabel || ''; form.mode.value = a.mode; form.wake.checked = !!a.wake;
   form.querySelectorAll('[name=day]').forEach((c) => { c.checked = a.days.includes(Number(c.value)); });
   draftTimes = a.times ? structuredClone(a.times) : {};
@@ -778,7 +831,10 @@ form.addEventListener('submit', (ev) => {
     }
     ({ start, end } = times[days[0]]);
   } else if (!start) return fail('errTime');
+  const link = form.link.value.trim();
+  if (link && !safeLink(link)) return fail('errLink');
   const a = {
+    link,
     id: editingId || crypto.randomUUID(), title: form.title.value.trim(), type: form.type.value,
     start, end, times, days, place: form.place.value,
     placeLabel: form.placeLabel.value.trim(), mode: form.mode.value, wake: form.wake.checked,
@@ -804,6 +860,7 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => appl
 document.addEventListener('click', (e) => {
   const g = e.target.closest('[data-go]');
   if (g) { go(g.dataset.go); return; }
+  if (e.target.closest('a')) return;
   const row = e.target.closest('[data-edit]');
   if (row) openActivity(row.dataset.edit);
 });
@@ -819,3 +876,5 @@ setInterval(() => { if (currentView === 'home' && !dlg.open) render(); }, 60000)
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
+initBackup();
+initMorning();

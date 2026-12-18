@@ -13,5 +13,12 @@
     { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
     { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "صحيت ☀️", "short_name": "صحيت", "url": "./?confirm=woke", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] },
+    { "name": "نزلت 🚪", "short_name": "نزلت", "url": "./?confirm=left", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] },
+    { "name": "ركبت 🚕", "short_name": "ركبت", "url": "./?confirm=rode", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] },
+    { "name": "وصلت 📍", "short_name": "وصلت", "url": "./?confirm=arrived", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] },
+    { "name": "نمت 😴", "short_name": "نمت", "url": "./?confirm=slept", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] }
   ]
 }
