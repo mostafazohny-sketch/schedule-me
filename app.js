@@ -101,6 +101,7 @@ const DEFAULT_STATE = {
   trips: [],              /* real trips: {ts, key, dest, mode, min, cost, routeId} */
   learned: {},            /* "placeKey|mode" -> minutes the user chose to plan with */
   placeKm: {},            /* placeKey -> km typed by the user, for the fuel estimate */
+  lastNote: null,         /* the latest nudge: {title, body, ts, dismissed}, kept on the home screen */
   fareAsk: null,          /* {ts} of the trip whose fare we may ask about */
   rides: { date: '', entries: {} },
   override: { date: '', mode: '' },
@@ -408,7 +409,7 @@ function renderHome() {
   const el = $('#view-home');
   const s = state.settings;
   const up = upcomingPlan();
-  let html = morningCard() + meetingCard() + fareCard() + weatherCard();
+  let html = noteCard() + morningCard() + meetingCard() + fareCard() + weatherCard();
 
   if (!s.accentChosen) {
     html += `<div class="card"><h3>${h('pickColor')}</h3>
@@ -433,7 +434,7 @@ function renderHome() {
     html += `<div class="card accent">
         <div class="between"><strong>⏰ ${h('alarmFor', { day: dayLabel(up.offset, p.date) })}</strong><span class="big">${fmt(p.wake)}</span></div>
         <p class="muted small">${h(isAndroid ? 'alarmHintAndroid' : 'alarmHintOther')}</p>
-        ${isAndroid ? `<a class="btn primary block" href="${esc(alarmLink(p.wake, t('alarmMsg', { title: p.anchor.title })))}">${h('setAlarm')}</a>` : ''}
+        ${isAndroid ? `<a class="btn primary block" data-alarm="${esc(fmt(p.wake))}" href="${esc(alarmLink(p.wake, t('alarmMsg', { title: p.anchor.title })))}">${h('setAlarm')}</a>` : ''}
       </div>
       <div class="card stack">
         <p class="muted">${h('toArrive', { place: p.place.label, time: fmt(p.start) })}</p>

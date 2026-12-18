@@ -87,7 +87,10 @@ function etaLine(pr) {
 function durText(min) {
   const m = Math.max(0, Math.round(min));
   const hrs = Math.floor(m / 60), mins = m % 60;
-  return mins ? t('durHM', { h: hrs, m: mins }) : t('durH', { h: hrs });
+  if (state.settings.lang !== 'ar') return [hrs ? `${hrs} h` : '', mins || !hrs ? `${mins} min` : ''].filter(Boolean).join(' ');
+  // Arabic counting: ساعة، ساعتين، 3 ساعات ... 10 ساعات، 11 ساعة (same pattern for minutes)
+  const unit = (n, one, two, few, many) => (n === 1 ? one : n === 2 ? two : n <= 10 ? `${n} ${few}` : `${n} ${many}`);
+  return [hrs ? unit(hrs, 'ساعة', 'ساعتين', 'ساعات', 'ساعة') : '', mins || !hrs ? unit(mins, 'دقيقة', 'دقيقتين', 'دقايق', 'دقيقة') : ''].filter(Boolean).join(' و');
 }
 
 const clock = (c, ts) => fmt(c.rel(ts));
@@ -197,8 +200,8 @@ function nightCard(c) {
   const left = (wakeAt - now) / MS_MIN;
   const tone = left > SLEEP_GOOD_H * 60 ? ['ok', 'nEarly'] : left > SLEEP_LOW_H * 60 ? ['warn', 'nGoSleep'] : ['bad', 'nLateSleep'];
   const alarm = isAndroid
-    ? `<div class="btn-row"><a class="btn" href="${esc(alarmLink(p.wake, t('alarmMsg', { title: p.anchor.title })))}">⏰ ${h('setAlarm')}</a>
-       <a class="btn" href="${esc(alarmLink(p.wake + REWAKE_MIN[0], t('alarmMsg', { title: p.anchor.title })))}">${h('backupAlarm')}</a></div>` : '';
+    ? `<div class="btn-row"><a class="btn" data-alarm="${esc(fmt(p.wake))}" href="${esc(alarmLink(p.wake, t('alarmMsg', { title: p.anchor.title })))}">⏰ ${h('setAlarm')}</a>
+       <a class="btn" data-alarm="${esc(fmt(p.wake + REWAKE_MIN[0]))}" href="${esc(alarmLink(p.wake + REWAKE_MIN[0], t('alarmMsg', { title: p.anchor.title })))}">${h('backupAlarm')}</a></div>` : '';
   return `<div class="card morning night">
       <h3>${h('nTitle')}</h3>
       <p>${h('nBody', { time: fmt(p.wake), sleep: durText(left) })}</p>
@@ -311,6 +314,7 @@ function meetingCard() {
 
 function bindMorning(el) {
   el.querySelectorAll('[data-morning]').forEach((b) => b.onclick = () => confirmStage(b.dataset.morning));
+  el.querySelectorAll('[data-note-close]').forEach((b) => b.onclick = () => { if (state.lastNote) state.lastNote.dismissed = true; saveState(); render(); });
   el.querySelectorAll('[data-timer]').forEach((b) => b.onclick = () => {
     const sec = (Number(b.dataset.ts) - Date.now()) / 1000;
     if (sec < 30) { toast(t('timerPassed')); render(); return; }
@@ -375,7 +379,20 @@ function toast(text) {
   el.textContent = text;
   el.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.hidden = true; }, 7000);
+  toastTimer = setTimeout(() => { el.hidden = true; }, 15000);
+  el.onclick = () => { el.hidden = true; };          // tap it to dismiss
+}
+
+/* The latest nudge also stays on the home screen until you close it, so a message you missed isn't lost. */
+const NOTE_KEEP_MS = 3 * 3600000;
+function noteCard() {
+  const n = state.lastNote;
+  if (!n || n.dismissed || Date.now() - n.ts > NOTE_KEEP_MS) return '';
+  const mins = Math.round((Date.now() - n.ts) / MS_MIN);
+  return `<div class="card note"><div class="between"><strong>${esc(n.title)}</strong>
+      <button class="danger" data-note-close aria-label="${h('noteClose')}">✕</button></div>
+    ${n.body ? `<p>${esc(n.body)}</p>` : ''}
+    <p class="muted small">${mins < 2 ? h('locJustNow') : mins < 60 ? h('locMinAgo', { n: mins }) : h('locHAgo', { n: Math.round(mins / 60) })}</p></div>`;
 }
 
 async function swReg() {
@@ -390,7 +407,7 @@ async function clearHabitNote(id) {
 
 async function clearNotifications() {
   const reg = await swReg();
-  if (reg && reg.getNotifications) (await reg.getNotifications({ tag: 'morning' })).forEach((x) => x.close());
+  if (reg && reg.getNotifications) (await reg.getNotifications()).filter((x) => (x.tag || '').startsWith('morning')).forEach((x) => x.close());
 }
 
 /**
@@ -400,12 +417,15 @@ async function clearNotifications() {
 async function nudge(sent, key, title, body, opt = {}) {
   if (sent.includes(key)) return;
   sent.push(key);
+  state.lastNote = { title, body: body || '', ts: Date.now(), dismissed: false };
   saveState();
+  if (currentView === 'home' && !dlg.open) render();
   if (document.visibilityState === 'visible') toast(body ? `${title} ${body}` : title);
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   const options = {
-    body, tag: opt.tag || (opt.url ? `meet-${key}` : 'morning'), renotify: true, icon: 'icon-192.png', badge: 'icon-192.png',
-    vibrate: opt.loud ? [600, 200, 600, 200, 600] : [300, 120, 300], requireInteraction: !!(opt.stage || opt.url),
+    // One tag per nudge, so a newer one doesn't replace an older one you haven't seen yet.
+    body, tag: opt.tag || (opt.url ? `meet-${key}` : `morning-${key}`), renotify: true, icon: 'icon-192.png', badge: 'icon-192.png',
+    vibrate: opt.loud ? [600, 200, 600, 200, 600] : [300, 120, 300], requireInteraction: true, silent: false,
     data: { stage: opt.stage || '', key: opt.key || '', url: opt.url || '', ago: opt.ago || 0 },
   };
   const reg = await swReg();
@@ -481,7 +501,23 @@ function tick() {
   }
 }
 
+/**
+ * After tapping an alarm button, the Clock app should open and this page goes to the background.
+ * If we are still on screen 1.8 s later, nothing opened: say so, and show the time to set by hand.
+ */
+let alarmLeft = false;
+function watchAlarmButtons() {
+  document.addEventListener('visibilitychange', () => { if (document.hidden) alarmLeft = true; });
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest && e.target.closest('[data-alarm]');
+    if (!a) return;
+    alarmLeft = false;
+    setTimeout(() => { if (!alarmLeft && !document.hidden) toast(t('alarmFallback', { time: a.dataset.alarm })); }, 1800);
+  });
+}
+
 function initMorning() {
+  watchAlarmButtons();
   // Tapping a notification's ✅ (or the notification) confirms its stage.
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('message', (e) => {

@@ -1,4 +1,4 @@
-const CACHE = 'gadwelny-v23';
+const CACHE = 'gadwelny-v25';
 const FILES = ['./', 'index.html', 'styles.css', 'i18n.js', 'moods.js', 'morning.js', 'backup.js', 'prayer.js', 'importer.js', 'habits.js', 'trips.js', 'weather.js', 'app.js', 'map.js', 'manifest.webmanifest',
   'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'favicon-32.png'];
 
