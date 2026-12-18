@@ -455,7 +455,7 @@ function initMorning() {
   tick();
   setInterval(() => {
     tick();
-    const busy = dlg.open || $('#map-dialog').open || ($('#habit-dialog') && $('#habit-dialog').open);
+    const busy = dlg.open || $('#map-dialog').open || ($('#habit-dialog') && $('#habit-dialog').open) || ($('#import-dialog') && $('#import-dialog').open);
     if (currentView === 'home' && !busy && (activeFlow() || meetingsToday().length)) render();
   }, 15000);
   document.addEventListener('visibilitychange', () => {

@@ -1,7 +1,7 @@
 'use strict';
 /*
  * Places: the phone's current position, and a map to pick any place without being there.
- * Map: Leaflet with OpenStreetMap tiles (free, no key). Search: OpenStreetMap's Nominatim.
+ * Map: Leaflet with OpenStreetMap tiles (free, no key). Search: Photon and Nominatim (both OpenStreetMap, free).
  * Loaded after app.js; uses its t(), h(), esc() and $().
  */
 
@@ -38,6 +38,70 @@ function parseCoords(text) {
   if (!m) return null;
   const lat = Number(m[1]), lng = Number(m[2]);
   return Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? { lat, lng } : null;
+}
+
+/* ---------- Place search: two free OpenStreetMap search services together ---------- */
+
+const SEARCH_COUNTRIES = ['eg', 'ae', 'sa', 'kw', 'qa', 'bh', 'om'];
+
+/** Arabic spelling variants folded together: أ إ آ → ا، ة → ه، ى → ي, no tatweel or diacritics. */
+function foldArabic(s) {
+  return String(s).replace(/[\u064B-\u0652\u0640]/g, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').trim();
+}
+
+/** Photon: forgiving with partial names and spelling; results near `near` come first. */
+async function searchPhoton(q, near) {
+  const url = `https://photon.komoot.io/api/?limit=8&lat=${near[0]}&lon=${near[1]}&q=${encodeURIComponent(q)}`;
+  const j = await (await fetch(url)).json();
+  return (j.features || [])
+    .filter((f) => SEARCH_COUNTRIES.includes(String(f.properties.countrycode).toLowerCase()))
+    .map((f) => {
+      const p = f.properties;
+      const area = [p.street, p.district, p.city || p.county, p.state].filter(Boolean);
+      return { name: p.name || area[0] || q, area: [...new Set(area)].filter((x) => x !== p.name).join('، '),
+        lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0] };
+    });
+}
+
+/** Nominatim: best with exact names and full addresses; answers in the app's language. */
+async function searchNominatim(q, near) {
+  const box = [near[1] - 3, near[0] + 3, near[1] + 3, near[0] - 3].join(',');
+  const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=8&countrycodes=${SEARCH_COUNTRIES.join(',')}`
+    + `&viewbox=${box}&accept-language=${state.settings.lang}&q=${encodeURIComponent(q)}`;
+  const list = await (await fetch(url)).json();
+  return list.map((r) => {
+    const parts = String(r.display_name).split(',').map((x) => x.trim());
+    const name = r.name || parts[0];
+    return { name, area: parts.filter((x) => x !== name && !/^\d+$/.test(x)).slice(0, 3).join('، '), lat: Number(r.lat), lng: Number(r.lon) };
+  });
+}
+
+/** Both services at once, merged, the same place listed once. Throws only if both fail (offline). */
+async function searchPlaces(q, near) {
+  const run = async (query) => {
+    const [a, b] = await Promise.allSettled([searchPhoton(query, near), searchNominatim(query, near)]);
+    if (a.status === 'rejected' && b.status === 'rejected') throw a.reason;
+    const one = a.status === 'fulfilled' ? a.value : [];
+    const two = b.status === 'fulfilled' ? b.value : [];
+    const merged = [];
+    // Alternate the two lists so the best of each shows near the top.
+    for (let i = 0; i < Math.max(one.length, two.length); i++) {
+      for (const r of [one[i], two[i]]) {
+        if (r && !merged.some((m) => distanceM(m, r) < 80)) merged.push(r);
+      }
+    }
+    return merged.slice(0, 10);
+  };
+  let list = await run(q);
+  const folded = foldArabic(q);
+  if (!list.length && folded !== q) list = await run(folded);
+  // Still nothing: drop words like "شركة" or "مول" and try the rest.
+  if (!list.length) {
+    const core = folded.replace(/(^|\s)(شركه|مول|فرع|مستشفي|مدرسه|جامعه|نادي|جيم|مطعم|كافيه|بنك|company|mall|branch)(?=\s|$)/gi, ' ')
+      .replace(/\s+/g, ' ').trim();
+    if (core && core !== folded) list = await run(core);
+  }
+  return list;
 }
 
 let leafletLoading = null;
@@ -108,16 +172,17 @@ async function openMapPicker(start, onPick) {
     if (/goo\.gl|maps\.app/i.test(q)) { say('mapShortLink'); return; }
     say('mapSearching');
     try {
-      const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&countrycodes=eg,ae&accept-language=${state.settings.lang}&q=${encodeURIComponent(q)}`;
-      const list = await (await fetch(url)).json();
+      const c0 = map.getCenter();
+      const list = await searchPlaces(q, [c0.lat, c0.lng]);
       if (!list.length) { say('mapNoResults'); return; }
-      results.innerHTML = list.map((r, i) => `<li><button type="button" data-i="${i}">${esc(r.display_name)}</button></li>`).join('');
+      results.innerHTML = list.map((r, i) => `<li><button type="button" data-i="${i}">
+        <span><strong>${esc(r.name)}</strong>${r.area ? `<br><span class="muted small">${esc(r.area)}</span>` : ''}</span></button></li>`).join('');
       results.hidden = false;
       say('mapPickResult');
       results.querySelectorAll('button').forEach((b) => b.onclick = () => {
         const r = list[Number(b.dataset.i)];
-        map.setView([Number(r.lat), Number(r.lon)], 17);
-        label = r.name || String(r.display_name).split(',')[0];
+        map.setView([r.lat, r.lng], 17);
+        label = r.name;
         results.hidden = true;
         say('mapHint');
       });

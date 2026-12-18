@@ -38,6 +38,27 @@ const RIDE_APPS = [
   { id: 'indrive', pkg: 'sinet.startup.inDriver', web: 'https://indrive.com/' },
 ];
 
+/* Currencies: [Arabic short, English short]. 'auto' picks one from the home location or the phone's time zone. */
+const CURRENCIES = {
+  EGP: ['ج', 'EGP'], AED: ['د.إ', 'AED'], SAR: ['ر.س', 'SAR'], KWD: ['د.ك', 'KWD'],
+  QAR: ['ر.ق', 'QAR'], BHD: ['د.ب', 'BHD'], OMR: ['ر.ع', 'OMR'], USD: ['$', 'USD'],
+};
+const ZONE_CURRENCY = { 'Asia/Dubai': 'AED', 'Asia/Riyadh': 'SAR', 'Asia/Kuwait': 'KWD', 'Asia/Qatar': 'QAR', 'Asia/Bahrain': 'BHD', 'Asia/Muscat': 'OMR', 'Africa/Cairo': 'EGP' };
+
+/** The currency in use: the one picked in settings, else guessed from home, else from the time zone. */
+function currencyCode() {
+  const c = state.settings.currency;
+  if (c && c !== 'auto' && CURRENCIES[c]) return c;
+  const { lat, lng } = state.settings.home;
+  if (lat != null) {
+    if (lat > 22 && lat < 26.5 && lng > 51.5 && lng < 56.5) return 'AED';
+    if (lat > 22 && lat < 32 && lng > 24.5 && lng < 37) return 'EGP';
+    if (lat > 16 && lat < 32.5 && lng > 34.5 && lng < 50.5) return 'SAR';
+  }
+  try { return ZONE_CURRENCY[Intl.DateTimeFormat().resolvedOptions().timeZone] || 'EGP'; } catch (e) { return 'EGP'; }
+}
+const currencySymbol = () => CURRENCIES[currencyCode()][state.settings.lang === 'en' ? 1 : 0];
+
 const DEFAULT_STATE = {
   settings: {
     lang: 'ar',
@@ -52,6 +73,7 @@ const DEFAULT_STATE = {
     prayerWhere: 'current',
     mode: 'ride',
     maxPrice: 120,
+    currency: 'auto',
     home: { label: '', lat: null, lng: null },
     work: { label: '', lat: null, lng: null },
     carMin: 50,
@@ -105,6 +127,7 @@ function t(key, vars) {
     vars = { name: state.settings.name, ...vars };
   }
   if (vars) s = s.replace(/\{(\w+)\}/g, (m, k) => (vars[k] ?? m));
+  if (s.includes('{cur}')) s = s.replace(/\{cur\}/g, currencySymbol());
   return s;
 }
 /** Translated text, escaped for HTML. */
@@ -420,7 +443,8 @@ function activityRow(a, dow) {
 
 function renderSchedule() {
   const el = $('#view-schedule');
-  let html = `<button class="primary block" id="add-activity">${h('addActivity')}</button>`;
+  let html = `<button class="primary block" id="add-activity">${h('addActivity')}</button>
+    <button class="block" id="import-activities">📥 ${h('impOpen')}</button>`;
   for (let i = 0; i < 7; i++) {
     const d = addDays(new Date(), i);
     const acts = activitiesOn(d);
@@ -433,6 +457,7 @@ function renderSchedule() {
   html += habitsSection();
   el.innerHTML = html;
   $('#add-activity', el).onclick = () => openActivity(null);
+  $('#import-activities', el).onclick = openImport;
   bindHabits(el);
 }
 
@@ -612,6 +637,10 @@ function renderSettings() {
     <div class="card"><h3>${h('commute')}</h3>
       <label>${h('usualMode')}
         <select data-setting-text="mode">${['car', 'ride', 'transit'].map((m) => `<option value="${m}" ${s.mode === m ? 'selected' : ''}>${h('mode_' + m)}</option>`).join('')}</select></label>
+      <label>${h('currency')}<select data-setting-text="currency">
+        <option value="auto" ${s.currency === 'auto' ? 'selected' : ''}>${h('curAuto', { c: h('cur_' + currencyCode()) })}</option>
+        ${Object.keys(CURRENCIES).map((c) => `<option value="${c}" ${s.currency === c ? 'selected' : ''}>${h('cur_' + c)}</option>`).join('')}
+      </select></label>
       <label>${h('maxPriceSetting')}${numInput('maxPrice', s.maxPrice)}</label>
       <div class="row2">
         ${['carMin', 'parkMin', 'rideMin', 'rideWait', 'transitMin'].map((k) => `<label>${h(k)}${numInput(k, s[k])}</label>`).join('')}

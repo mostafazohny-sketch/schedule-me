@@ -198,6 +198,12 @@ dialog h2 { margin-top: 0; }
 .empty { text-align: center; padding: 24px 10px; }
 
 .morning { border: 2px solid var(--accent); }
+.file-btn { display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.import-list { max-height: 55vh; overflow: auto; margin-top: 8px; border: 1px solid var(--line); border-radius: 12px; }
+.import-row { display: flex; gap: 10px; align-items: flex-start; margin: 0; padding: 10px 12px; border-bottom: 1px solid var(--line); color: var(--text); font-size: 15px; }
+.import-row:last-child { border-bottom: 0; }
+.import-row input { width: 20px; height: 20px; margin: 2px 0 0; flex: none; accent-color: var(--accent); }
+.import-row.bad { color: var(--bad); }
 .prayer-box { background: var(--accent-bg); border-radius: 12px; padding: 10px 12px; margin-top: 10px; }
 .habit-name { display: grid; grid-template-columns: 64px 1fr; gap: 10px; }
 .habit-name input[name=icon] { text-align: center; font-size: 20px; }
