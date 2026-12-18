@@ -13,6 +13,16 @@ const DAY_PRESETS = {           /* 0 = Sunday … 6 = Saturday */
   monFri: [1, 2, 3, 4, 5],       /* off Saturday and Sunday */
 };
 const SHIFTS = { morning: ['09:00', '17:00'], evening: ['16:00', '00:00'], night: ['23:00', '07:00'] };
+/* Accent colors the user can pick: [accent, accent background] for light and for dark. */
+const ACCENTS = {
+  navy:   { light: ['#1e40af', '#e6ebfb'], dark: ['#8aa6ff', '#18233f'] },
+  pink:   { light: ['#be185d', '#fce7f3'], dark: ['#f9a8d4', '#3b1428'] },
+  purple: { light: ['#6d28d9', '#ede9fe'], dark: ['#c4b5fd', '#2a1d4a'] },
+  green:  { light: ['#047857', '#d1fae5'], dark: ['#6ee7b7', '#0f2a20'] },
+  orange: { light: ['#c2410c', '#ffedd5'], dark: ['#fdba74', '#3a1f0e'] },
+  teal:   { light: ['#0f766e', '#ccfbf1'], dark: ['#5eead4', '#0f2b2a'] },
+  maroon: { light: ['#9f1239', '#ffe4e6'], dark: ['#fda4af', '#3a1420'] },
+};
 const THEME_ORDER = ['auto', 'light', 'dark'];
 const THEME_ICON = { auto: '📱', light: '☀️', dark: '🌙' };
 const RIDE_APPS = [
@@ -25,6 +35,8 @@ const DEFAULT_STATE = {
   settings: {
     lang: 'ar',
     theme: 'auto',
+    accent: 'navy',
+    accentChosen: false,
     name: '',
     prepMin: 45,
     bufferMin: 10,
@@ -91,7 +103,10 @@ function applyLangAndTheme() {
   const theme = state.settings.theme;
   if (theme === 'light' || theme === 'dark') root.dataset.theme = theme; else delete root.dataset.theme;
   const dark = theme === 'dark' || (theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
-  document.querySelector('meta[name=theme-color]').content = dark ? '#1b1e24' : '#1f6feb';
+  const [accent, accentBg] = (ACCENTS[state.settings.accent] || ACCENTS.navy)[dark ? 'dark' : 'light'];
+  root.style.setProperty('--accent', accent);
+  root.style.setProperty('--accent-bg', accentBg);
+  document.querySelector('meta[name=theme-color]').content = dark ? '#1b1e24' : accent;
 
   const lb = $('#lang-btn');
   lb.textContent = t('switchLang');
@@ -108,6 +123,18 @@ function applyLangAndTheme() {
 
 function setLang(lang) { state.settings.lang = lang; saveState(); applyLangAndTheme(); render(); }
 function setTheme(theme) { state.settings.theme = theme; saveState(); applyLangAndTheme(); render(); }
+function setAccent(accent) { state.settings.accent = accent; state.settings.accentChosen = true; saveState(); applyLangAndTheme(); render(); }
+
+/** Row of color dots; the chosen one is ringed. */
+function accentPicker() {
+  const cur = state.settings.accent;
+  return `<div class="swatches" role="radiogroup" aria-label="${h('color')}">${Object.keys(ACCENTS).map((k) =>
+    `<button class="swatch ${k === cur ? 'on' : ''}" role="radio" aria-checked="${k === cur}" data-accent="${k}"
+      style="--sw:${ACCENTS[k].light[0]}" aria-label="${h('color_' + k)}" title="${h('color_' + k)}"></button>`).join('')}</div>`;
+}
+function bindAccentPicker(el) {
+  el.querySelectorAll('[data-accent]').forEach((b) => b.onclick = () => setAccent(b.dataset.accent));
+}
 
 /* ============ Time helpers ============ */
 
@@ -308,6 +335,11 @@ function renderHome() {
   const up = upcomingPlan();
   let html = '';
 
+  if (!s.accentChosen) {
+    html += `<div class="card"><h3>${h('pickColor')}</h3>
+      <p class="muted small">${h('pickColorHint')}</p>${accentPicker()}</div>`;
+  }
+
   if (!s.name || s.home.lat == null) {
     html += `<div class="card"><h3>${h('welcomeTitle')}</h3>
       <p class="muted">${h('welcomeBody')}</p>
@@ -343,6 +375,7 @@ function renderHome() {
   html += '</div>';
   el.innerHTML = html;
 
+  bindAccentPicker(el);
   const qw = $('#quick-work', el);
   if (qw) qw.onclick = () => openActivity(null);
 }
@@ -530,6 +563,8 @@ function renderSettings() {
       ${seg('lang', [['ar', 'العربية'], ['en', 'English']], s.lang)}
       <p class="muted small" style="margin-top:10px">${h('theme')}</p>
       ${seg('theme', THEME_ORDER.map((v) => [v, `${THEME_ICON[v]} ${h('theme' + v[0].toUpperCase() + v.slice(1))}`]), s.theme)}
+      <p class="muted small" style="margin-top:10px">${h('color')} · ${h('color_' + s.accent)}</p>
+      ${accentPicker()}
     </div>
     <div class="card"><label style="margin-top:0">${h('yourName')}<input data-setting-text="name" value="${esc(s.name)}" placeholder="${h('namePh')}"></label></div>
     ${loc('home')}
@@ -551,6 +586,7 @@ function renderSettings() {
   const el = $('#view-settings');
   el.querySelectorAll('[data-lang]').forEach((b) => b.onclick = () => setLang(b.dataset.lang));
   el.querySelectorAll('[data-theme]').forEach((b) => b.onclick = () => setTheme(b.dataset.theme));
+  bindAccentPicker(el);
   el.querySelectorAll('[data-setting]').forEach((inp) => inp.onchange = () => {
     state.settings[inp.dataset.setting] = num(inp.value, state.settings[inp.dataset.setting]); saveState();
   });

@@ -1,5 +1,6 @@
-const CACHE = 'gadwelny-v1';
-const FILES = ['./', 'index.html', 'styles.css', 'i18n.js', 'app.js', 'manifest.webmanifest', 'icon.svg'];
+const CACHE = 'gadwelny-v4';
+const FILES = ['./', 'index.html', 'styles.css', 'i18n.js', 'app.js', 'manifest.webmanifest',
+  'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'favicon-32.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
