@@ -57,6 +57,7 @@ async function restoreBackup(file) {
   if (!d || !d.settings || !Array.isArray(d.activities)) { toast(t('backupBad')); return; }
   const date = new Date(body.savedAt || Date.now());
   if (!confirm(t('backupConfirm', { date: `${dayName(date.getDay())} ${shortDate(date)}`, n: d.activities.length }))) return;
+  discardDraft();                       // unsaved Settings edits belong to the schedule being replaced
   state = mergeDefaults(d);
   meta().lastBackup = body.savedAt || Date.now();
   saveState();

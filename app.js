@@ -4,7 +4,10 @@
 
 const STORE_KEY = 'gadwelny.v1';
 const TYPE_ICON = { work: '💼', online: '💻', school: '🎒', gym: '🏋️', outing: '☕', errand: '🛍️', other: '📌' };
-const MODE_ICON = { car: '🚘', ride: '📱', transit: '🚇', none: '🏠' };
+const MODE_ICON = { car: '🚘', ride: '📱', transit: '🚇', walk: '🚶', bike: '🚲', scooter: '🛴', none: '🏠' };
+const ALL_MODES = ['car', 'ride', 'transit', 'walk', 'bike', 'scooter'];
+const OWN_MODES = ['car', 'walk', 'bike', 'scooter'];     /* no waiting and no boarding: you just go */
+const LIGHT_MODES = ['walk', 'bike', 'scooter'];          /* out in the weather, no fuel or fare */
 const LEG_MODES = ['microbus', 'metro', 'bus', 'monorail', 'tuktuk', 'walk'];
 const DAY_PRESETS = {           /* 0 = Sunday … 6 = Saturday */
   all: [0, 1, 2, 3, 4, 5, 6],
@@ -47,7 +50,7 @@ const ZONE_CURRENCY = { 'Asia/Dubai': 'AED', 'Asia/Riyadh': 'SAR', 'Asia/Kuwait'
 
 /** The currency in use: the one picked in settings, else guessed from home, else from the time zone. */
 function currencyCode() {
-  const c = state.settings.currency;
+  const c = renderingSettings ? draftGet('currency') : state.settings.currency;
   if (c && c !== 'auto' && CURRENCIES[c]) return c;
   const { lat, lng } = state.settings.home;
   if (lat != null) {
@@ -81,11 +84,24 @@ const DEFAULT_STATE = {
     rideMin: 45,
     rideWait: 8,
     transitMin: 75,
+    walkMin: 25,
+    bikeMin: 15,
+    scooterMin: 12,
+    tempUnit: 'c',       /* c = Celsius, f = Fahrenheit */
+    fuelPrice: 0,        /* per litre, in the currency in use; 0 = not set yet */
+    fuelPer100: 8,        /* litres per 100 km */
+    askFare: true,        /* ask for the fare after a public-transport trip */
+    weather: true,
   },
   activities: [],
   habits: [],
   habitLog: {},
   legs: [],
+  routes: [],             /* saved public-transport routes: {id, key, dest, legs, saved} */
+  trips: [],              /* real trips: {ts, key, dest, mode, min, cost, routeId} */
+  learned: {},            /* "placeKey|mode" -> minutes the user chose to plan with */
+  placeKm: {},            /* placeKey -> km typed by the user, for the fuel estimate */
+  fareAsk: null,          /* {ts} of the trip whose fare we may ask about */
   rides: { date: '', entries: {} },
   override: { date: '', mode: '' },
 };
@@ -238,8 +254,12 @@ function transitTotals() {
   return state.legs.reduce((tot, l) => ({ min: tot.min + num(l.min), cost: tot.cost + num(l.cost) }), { min: 0, cost: 0 });
 }
 
-function travelFor(mode, date, deadline) {
+function travelFor(mode, date, deadline, place) {
   const s = state.settings;
+  // The user can choose to plan a place with the time their real trips took (car and public transport).
+  const learned = place && mode !== 'ride' ? state.learned[`${placeKey(place)}|${mode}`] : null;
+  if (learned != null) return { total: learned, parts: [[mode === 'transit' ? 'transit' : 'road', learned]] };
+  if (LIGHT_MODES.includes(mode)) { const m = s[mode + 'Min']; return { total: m, parts: [['road', m]] }; }
   if (mode === 'car') return { total: s.carMin + s.parkMin, parts: [['road', s.carMin], ['park', s.parkMin]] };
   if (mode === 'ride') {
     const best = evaluateRides(date, deadline).best;
@@ -260,10 +280,11 @@ function planFor(date) {
   const mode = modeFor(anchor, date);
   const start = toMin(timesOn(anchor, date.getDay()).start);
   const deadline = start - s.bufferMin;
-  const travel = travelFor(mode, date, deadline);
+  const place = placeOf(anchor);
+  const travel = travelFor(mode, date, deadline, place);
   const leave = deadline - travel.total;
   const wake = leave - s.prepMin;
-  return { date, anchor, mode, start, deadline, travel, leave, wake, place: placeOf(anchor) };
+  return { date, anchor, mode, start, deadline, travel, leave, wake, place };
 }
 
 /** Plan to show: today if it's not time to leave yet, else the next day with an anchor. */
@@ -351,6 +372,12 @@ function mapsLink(from, to, travelmode) {
   return `https://www.google.com/maps/dir/?${q.toString()}`;
 }
 
+/** Opens the phone's Clock app with a running timer: it counts down on the lock screen, even with the phone locked. */
+function timerLink(seconds, label) {
+  const s = Math.min(86400, Math.max(1, Math.round(seconds)));
+  return `intent:#Intent;action=android.intent.action.SET_TIMER;i.android.intent.extra.alarm.LENGTH=${s};S.android.intent.extra.alarm.MESSAGE=${encodeURIComponent(label)};B.android.intent.extra.alarm.SKIP_UI=false;end`;
+}
+
 function alarmLink(min, label) {
   const m = wrap(min);
   return `intent:#Intent;action=android.intent.action.SET_ALARM;i.android.intent.extra.alarm.HOUR=${Math.floor(m / 60)};i.android.intent.extra.alarm.MINUTES=${m % 60};S.android.intent.extra.alarm.MESSAGE=${encodeURIComponent(label)};B.android.intent.extra.alarm.SKIP_UI=false;end`;
@@ -371,13 +398,17 @@ function render() {
   ({ home: renderHome, schedule: renderSchedule, trip: renderTrip, settings: renderSettings })[currentView]();
 }
 
-function go(view) { currentView = view; render(); window.scrollTo(0, 0); }
+function go(view) {
+  // Leaving Settings with edits that were never saved: ask first.
+  if (currentView === 'settings' && view !== 'settings' && settingsDirty()) { askUnsaved(() => go(view)); return; }
+  currentView = view; render(); window.scrollTo(0, 0);
+}
 
 function renderHome() {
   const el = $('#view-home');
   const s = state.settings;
   const up = upcomingPlan();
-  let html = morningCard() + meetingCard();
+  let html = morningCard() + meetingCard() + fareCard() + weatherCard();
 
   if (!s.accentChosen) {
     html += `<div class="card"><h3>${h('pickColor')}</h3>
@@ -423,6 +454,7 @@ function renderHome() {
 
   bindAccentPicker(el);
   bindMorning(el);
+  bindFare(el);
   bindBackup(el);
   bindHabits(el);
   const qw = $('#quick-work', el);
@@ -472,19 +504,22 @@ function renderTrip() {
   const p = up.plan;
   let html = `<h2>${h('howGo', { day: dayLabel(up.offset, p.date) })}</h2>
     <p class="muted">${esc(homePlace().label)} ${state.settings.lang === 'ar' ? '←' : '→'} ${esc(p.place.label)} · ${h('mustArrive', { time: fmt(p.deadline) })}</p>
+    ${weatherTripLine(p)}
     <div class="modes" style="margin-top:10px">`;
-  for (const m of ['car', 'ride', 'transit']) {
-    const tr = travelFor(m, p.date, p.deadline);
+  for (const m of ALL_MODES) {
+    const tr = travelFor(m, p.date, p.deadline, p.place);
+    const cost = modeCost(m, p);
     html += `<button class="mode ${p.mode === m ? 'selected' : ''}" data-mode="${m}" aria-pressed="${p.mode === m}">
       <span class="emoji" aria-hidden="true">${MODE_ICON[m]}</span>
-      <span class="grow"><strong>${h('mode_' + m)}</strong><br><span class="muted small">${h('modeAbout', { n: tr.total, time: fmt(p.deadline - tr.total) })}</span></span>
+      <span class="grow"><strong>${h('mode_' + m)}</strong><br><span class="muted small">${h('modeAbout', { n: tr.total, time: fmt(p.deadline - tr.total) })}${cost != null ? ' · ' + h('approxCost', { c: cost }) : ''}</span></span>
       ${p.mode === m ? '✓' : ''}</button>`;
   }
   html += '</div>';
 
-  if (p.mode === 'car') html += carPanel(p);
+  if (p.mode === 'car') html += carPanel(p) + carExtras(p);
   if (p.mode === 'ride') html += ridePanel(p);
-  if (p.mode === 'transit') html += transitPanel(p);
+  if (p.mode === 'transit') html += transitPanel(p) + transitExtras(p);
+  if (LIGHT_MODES.includes(p.mode)) html += lightPanel(p);
   el.innerHTML = html;
 
   el.querySelectorAll('[data-mode]').forEach((b) => b.onclick = () => {
@@ -492,9 +527,11 @@ function renderTrip() {
     saveState(); render();
   });
   bindTripInputs(el, p);
+  bindTripExtras(el, p);
 }
 
 const numInput = (setting, value) => `<input type="number" inputmode="numeric" min="0" data-setting="${setting}" value="${esc(value)}">`;
+const decInput = (setting, value) => `<input type="number" inputmode="decimal" step="any" min="0" data-setting="${setting}" value="${esc(value)}">`;
 
 function carPanel(p) {
   const s = state.settings;
@@ -507,6 +544,22 @@ function carPanel(p) {
     <a class="btn block" target="_blank" rel="noopener" href="${esc(mapsLink(homePlace(), p.place, 'driving'))}">${h('checkTraffic')}</a>
     <p class="muted small">${h('carHint')}</p>
   </div>`;
+}
+
+const LIGHT_KMH = { walk: 5, bike: 15, scooter: 20 };
+const LIGHT_MAPS = { walk: 'walking', bike: 'bicycling', scooter: 'driving' };
+
+/** Walking, cycling or scooter: how long it takes (yours to set, with a hint from the distance), and your real trips. */
+function lightPanel(p) {
+  const m = p.mode, s = state.settings;
+  const d = tripKm(homePlace(), p.place);
+  const hint = d ? Math.round(d.km / LIGHT_KMH[m] * 60) : null;
+  return `<h2>${h('light_' + m)}</h2><div class="card stack">
+      <h3>${h('leaveAt', { time: fmt(p.leave) })}</h3>
+      <label>${h('lightTakes')}${numInput(m + 'Min', s[m + 'Min'])}</label>
+      ${hint ? `<p class="muted small">${h('lightHint', { km: Math.round(d.km * 10) / 10, kmh: LIGHT_KMH[m], min: hint })}</p>` : `<p class="muted small">${h('lightNoDist')}</p>`}
+      <a class="btn block" target="_blank" rel="noopener" href="${esc(mapsLink(homePlace(), p.place, LIGHT_MAPS[m]))}">${h('lightMap')}</a>
+    </div>` + tripStatsHtml(placeKey(p.place), m, p.travel.total);
 }
 
 function ridePanel(p) {
@@ -603,8 +656,116 @@ function bindTripInputs(el, p) {
   }
 }
 
+// Which commute settings matter for which way of going.
+const MODE_OF_SETTING = { carMin: 'car', parkMin: 'car', rideMin: 'ride', rideWait: 'ride', transitMin: 'transit', walkMin: 'walk', bikeMin: 'bike', scooterMin: 'scooter' };
+let settingsShowAll = false;
+
+// The ways of going the user actually uses: their usual one, plus any an activity picks for itself.
+// Everything else stays hidden unless they ask to see it, so a car driver isn't shown ride-app fields.
+function commuteModesShown() {
+  if (settingsShowAll) return new Set(ALL_MODES);
+  const usual = draftGet('mode');
+  const used = new Set([usual]);
+  state.activities.forEach((a) => used.add(a.mode === 'default' ? usual : a.mode));
+  used.delete('none');
+  return used;
+}
+
+/* ---------- Settings draft ----------
+ * Edits to the text and number fields in Settings wait in settingsDraft until the user taps Save.
+ * Language, theme, colour, pinning a place on the map and "I'm there" still apply at once, so a
+ * save never overwrites them. Keys are setting names, or 'home.label' / 'work.label'. */
+let settingsDraft = {};
+let renderingSettings = false;
+const settingsDirty = () => Object.keys(settingsDraft).length > 0;
+const savedSetting = (key) => key.split('.').reduce((o, k) => o[k], state.settings);
+const draftGet = (key) => (key in settingsDraft ? settingsDraft[key] : savedSetting(key));
+
+function setPath(settings, key, value) {
+  const [a, b] = key.split('.');
+  if (b) settings[a][b] = value; else settings[a] = value;
+}
+function draftSet(key, value) {
+  const wasDirty = settingsDirty();
+  if (value === savedSetting(key)) delete settingsDraft[key]; else settingsDraft[key] = value;
+  if (settingsDirty() && !wasDirty) armGuard();
+  if (!settingsDirty() && wasDirty) disarmGuard();
+  updateSaveBar();
+}
+/** The settings as the screen should show them: saved values with the unsaved edits on top. */
+function effectiveSettings() {
+  const s = { ...state.settings, home: { ...state.settings.home }, work: { ...state.settings.work } };
+  for (const [key, v] of Object.entries(settingsDraft)) setPath(s, key, v);
+  return s;
+}
+function applyDraft() {
+  for (const [key, v] of Object.entries(settingsDraft)) setPath(state.settings, key, v);
+  settingsDraft = {};
+  disarmGuard();
+  saveState();
+}
+function discardDraft() { settingsDraft = {}; disarmGuard(); }
+
+function updateSaveBar() {
+  const bar = $('#view-settings [data-save-bar]');
+  if (!bar) return;
+  const dirty = settingsDirty();
+  bar.dataset.dirty = dirty;
+  bar.querySelector('[data-save-status]').textContent = t(dirty ? 'unsavedStatus' : 'savedStatus');
+  bar.querySelector('[data-save-settings]').disabled = !dirty;
+}
+
+/* While there are unsaved edits, the phone's Back button asks first instead of leaving the app.
+ * That needs one extra history entry, added when the first edit is made and removed when it ends. */
+let guardOn = false, ignorePop = false;
+function armGuard() {
+  if (guardOn) return;
+  try { history.pushState({ unsaved: 1 }, ''); guardOn = true; } catch (e) { /* no history access */ }
+}
+function disarmGuard() {
+  if (!guardOn) return;
+  guardOn = false; ignorePop = true;
+  history.back();
+}
+addEventListener('popstate', () => {
+  if (ignorePop) { ignorePop = false; return; }
+  if (!guardOn) return;
+  guardOn = false;                       // Back just used up the guard entry
+  if (!settingsDirty()) return;
+  askUnsaved(() => { currentView = 'home'; render(); window.scrollTo(0, 0); }, armGuard);
+});
+addEventListener('beforeunload', (e) => { if (settingsDirty()) { e.preventDefault(); e.returnValue = ''; } });
+
+/** Asks: save, drop the edits, or stay. proceed() runs after save/drop; onStay() if they stay. */
+function askUnsaved(proceed, onStay) {
+  let d = $('#unsaved-dialog');
+  if (!d) {
+    d = document.createElement('dialog');
+    d.id = 'unsaved-dialog';
+    d.setAttribute('aria-labelledby', 'unsaved-title');
+    document.body.append(d);
+  }
+  d.innerHTML = `<h2 id="unsaved-title">${h('unsavedTitle')}</h2>
+    <p class="muted">${h('unsavedBody')}</p>
+    <div class="stack">
+      <button type="button" class="primary block" data-u="save">💾 ${h('unsavedSave')}</button>
+      <button type="button" class="block" data-u="discard">${h('unsavedDiscard')}</button>
+      <button type="button" class="block" data-u="stay">${h('unsavedStay')}</button></div>`;
+  d.oncancel = () => { if (onStay) onStay(); };           // Esc counts as "stay"
+  d.querySelectorAll('[data-u]').forEach((b) => b.onclick = () => {
+    const how = b.dataset.u;
+    d.close();
+    if (how === 'save') { applyDraft(); toast(t('settingsSaved')); proceed(); }
+    else if (how === 'discard') { discardDraft(); proceed(); }
+    else if (onStay) onStay();
+  });
+  d.showModal();
+}
+
 function renderSettings() {
-  const s = state.settings;
+  renderingSettings = true;
+  const s = effectiveSettings();
+  const modesShown = commuteModesShown();
   const loc = (key) => `<div class="card"><h3>${h(key + 'Card')}</h3>
       <label>${h('placeName')}<input data-loc="${key}" value="${esc(s[key].label)}" placeholder="${h(key + 'Default')}"></label>
       <p class="muted small" style="margin-top:6px">${s[key].lat != null ? h('pinned', { c: `${s[key].lat.toFixed(4)}, ${s[key].lng.toFixed(4)}` }) : h('notPinned')}</p>
@@ -636,32 +797,52 @@ function renderSettings() {
       <label>${h('meetRemindMin')}${numInput('meetRemindMin', s.meetRemindMin)}</label></div>
     <div class="card"><h3>${h('commute')}</h3>
       <label>${h('usualMode')}
-        <select data-setting-text="mode">${['car', 'ride', 'transit'].map((m) => `<option value="${m}" ${s.mode === m ? 'selected' : ''}>${h('mode_' + m)}</option>`).join('')}</select></label>
-      <label>${h('currency')}<select data-setting-text="currency">
+        <select data-setting-text="mode">${ALL_MODES.map((m) => `<option value="${m}" ${s.mode === m ? 'selected' : ''}>${h('mode_' + m)}</option>`).join('')}</select></label>
+      ${(modesShown.has('ride') || modesShown.has('transit')) ? `<label>${h('currency')}<select data-setting-text="currency">
         <option value="auto" ${s.currency === 'auto' ? 'selected' : ''}>${h('curAuto', { c: h('cur_' + currencyCode()) })}</option>
         ${Object.keys(CURRENCIES).map((c) => `<option value="${c}" ${s.currency === c ? 'selected' : ''}>${h('cur_' + c)}</option>`).join('')}
-      </select></label>
-      <label>${h('maxPriceSetting')}${numInput('maxPrice', s.maxPrice)}</label>
+      </select></label>` : ''}
+      ${modesShown.has('ride') ? `<label>${h('maxPriceSetting')}${numInput('maxPrice', s.maxPrice)}</label>` : ''}
       <div class="row2">
-        ${['carMin', 'parkMin', 'rideMin', 'rideWait', 'transitMin'].map((k) => `<label>${h(k)}${numInput(k, s[k])}</label>`).join('')}
-      </div></div>
+        ${['carMin', 'parkMin', 'rideMin', 'rideWait', 'transitMin', 'walkMin', 'bikeMin', 'scooterMin'].filter((k) => modesShown.has(MODE_OF_SETTING[k])).map((k) => `<label>${h(k)}${numInput(k, s[k])}</label>`).join('')}
+      </div>
+      ${modesShown.has('car') ? `<div class="row2">
+        <label>${h('fuelPrice')}${decInput('fuelPrice', s.fuelPrice || '')}</label>
+        <label>${h('fuelPer100')}${decInput('fuelPer100', s.fuelPer100)}</label></div>` : ''}
+      ${modesShown.has('transit') ? `<label class="check"><input type="checkbox" data-setting-bool="askFare" ${s.askFare ? 'checked' : ''}> ${h('askFareSetting')}</label>` : ''}
+      <label class="check"><input type="checkbox" data-setting-bool="weather" ${s.weather !== false ? 'checked' : ''}> ${h('weatherSetting')}</label>
+      <label>${h('tempUnitLabel')}<select data-setting-text="tempUnit">
+        <option value="c" ${s.tempUnit !== 'f' ? 'selected' : ''}>${h('tempC')}</option><option value="f" ${s.tempUnit === 'f' ? 'selected' : ''}>${h('tempF')}</option></select></label>
+      <button type="button" class="link small" data-more-modes>${h(settingsShowAll ? 'fewerModes' : 'moreModes')}</button></div>
+    <div class="card save-bar" data-save-bar data-dirty="${settingsDirty()}">
+      <p class="small" data-save-status>${h(settingsDirty() ? 'unsavedStatus' : 'savedStatus')}</p>
+      <button type="button" class="primary block" data-save-settings ${settingsDirty() ? '' : 'disabled'}>💾 ${h('saveSettings')}</button>
+    </div>
     ${backupCard()}
     <p class="muted small" style="text-align:center;margin:10px 0">${h('privacy')}</p>`;
+  renderingSettings = false;
 
   const el = $('#view-settings');
   el.querySelectorAll('[data-lang]').forEach((b) => b.onclick = () => setLang(b.dataset.lang));
   el.querySelectorAll('[data-theme]').forEach((b) => b.onclick = () => setTheme(b.dataset.theme));
   bindAccentPicker(el);
   bindBackup(el);
-  el.querySelectorAll('[data-setting]').forEach((inp) => inp.onchange = () => {
-    state.settings[inp.dataset.setting] = num(inp.value, state.settings[inp.dataset.setting]); saveState();
+  // Number and text fields only fill the draft (on every keystroke); the Save button writes it.
+  el.querySelectorAll('[data-setting]').forEach((inp) => {
+    const key = inp.dataset.setting;
+    inp.oninput = () => draftSet(key, num(inp.value, savedSetting(key)));
+    inp.onchange = () => { if (inp.value === '') inp.value = draftGet(key); };
   });
-  el.querySelectorAll('[data-setting-text]').forEach((inp) => inp.onchange = () => {
-    state.settings[inp.dataset.settingText] = inp.value.trim(); saveState(); render();
+  const more = el.querySelector('[data-more-modes]');
+  if (more) more.onclick = () => { settingsShowAll = !settingsShowAll; render(); };
+  el.querySelectorAll('[data-setting-text]').forEach((inp) => {
+    const key = inp.dataset.settingText;
+    if (inp.tagName === 'SELECT') inp.onchange = () => { draftSet(key, inp.value); render(); };   // re-draw: other fields depend on it
+    else inp.oninput = () => draftSet(key, inp.value.trim());
   });
-  el.querySelectorAll('[data-loc]').forEach((inp) => inp.onchange = () => {
-    state.settings[inp.dataset.loc].label = inp.value.trim(); saveState();
-  });
+  el.querySelectorAll('[data-setting-bool]').forEach((inp) => inp.onchange = () => draftSet(inp.dataset.settingBool, inp.checked));
+  el.querySelectorAll('[data-loc]').forEach((inp) => inp.oninput = () => draftSet(inp.dataset.loc + '.label', inp.value.trim()));
+  el.querySelector('[data-save-settings]').onclick = () => { applyDraft(); toast(t('settingsSaved')); render(); };
   el.querySelectorAll('[data-map]').forEach((b) => b.onclick = () => {
     const place = state.settings[b.dataset.map];
     openMapPicker(place, (r) => {
@@ -723,7 +904,7 @@ function buildActivityForm() {
       </div>
     </div>
     <label>${h('howGoAct')}<select name="mode">
-      <option value="default">${h('modeDefault')}</option>${opts(['car', 'ride', 'transit', 'none'], 'mode_')}
+      <option value="default">${h('modeDefault')}</option>${opts([...ALL_MODES, 'none'], 'mode_')}
     </select></label>
     <label class="check"><input type="checkbox" name="wake"> ${h('wakeAnchor')}</label>
     <p id="activity-error" class="error" hidden></p>

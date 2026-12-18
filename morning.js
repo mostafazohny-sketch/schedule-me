@@ -22,7 +22,7 @@ function stagesFor(p) {
   const s = ['woke', 'ready'];
   if (p.mode === 'none' || p.travel.total === 0) return s;
   s.push('left');
-  if (p.mode !== 'car') s.push('rode');
+  if (!OWN_MODES.includes(p.mode)) s.push('rode');     // only rides and public transport have a boarding step
   s.push('arrived');
   return s;
 }
@@ -71,7 +71,7 @@ function projection(c) {
   let arrive;
   if (R('arrived') != null) arrive = R('arrived');
   else if (R('rode') != null) arrive = Math.max(n, R('rode') + travel - wait);
-  else if (R('left') != null) arrive = p.mode === 'car' ? Math.max(n, R('left') + travel) : Math.max(n, R('left') + wait) + travel - wait;
+  else if (R('left') != null) arrive = OWN_MODES.includes(p.mode) ? Math.max(n, R('left') + travel) : Math.max(n, R('left') + wait) + travel - wait;
   else if (R('ready') != null) arrive = Math.max(n, R('ready')) + travel;
   else if (R('woke') != null) arrive = Math.max(n, R('woke') + state.settings.prepMin) + travel;
   else arrive = Math.max(n, p.wake) + state.settings.prepMin + travel;
@@ -209,6 +209,37 @@ function nightCard(c) {
     </div>`;
 }
 
+/** "12 min" or "1 h 5 min". */
+const cdText = (min) => { const m = Math.max(0, Math.round(Math.abs(min))); return m < 60 ? t('cdMins', { n: m }) : m % 60 ? t('cdHM', { h: Math.floor(m / 60), m: m % 60 }) : t('cdH', { h: m / 60 }); };
+
+/**
+ * A countdown for the stage you are on: to the alarm, to leaving, or to arriving. The home screen redraws
+ * every minute, so it counts down by itself. Past the time, it says how long ago it was.
+ */
+function countdownLine(c) {
+  const { p, n, stage } = c;
+  if (stage === 'woke') { const d = p.wake - n; return d >= 0 ? t('cdWake', { t: cdText(d) }) : t('cdWakeLate', { t: cdText(d) }); }
+  if (stage === 'ready' || stage === 'left') { const d = p.leave - n; return d >= 0 ? t('cdLeave', { t: cdText(d), time: fmt(p.leave) }) : t('cdLeaveLate', { t: cdText(d) }); }
+  if (stage === 'rode' || stage === 'arrived') {
+    const pr = projection(c), d = pr.arrive - n;
+    return d >= 1 ? t('cdArrive', { t: cdText(d), time: fmt(pr.arrive) }) : t('cdArriveOver');
+  }
+  return '';
+}
+
+/**
+ * Android only: a button that starts a Clock-app timer for the time left to leave (before you set off) or to arrive
+ * (on the way). The timer counts down on the lock screen with the phone locked, which a web page can't do itself.
+ * The seconds are worked out when you tap, so the timer is exact.
+ */
+function timerButton(c) {
+  if (!isAndroid || !c.stage) return '';
+  const toLeave = ['woke', 'ready', 'left'].includes(c.stage);
+  const target = toLeave ? c.at(c.p.leave) : c.at(projection(c).arrive);
+  if (target - Date.now() < 60000) return '';
+  return `<button class="block" data-timer="${toLeave ? 'leave' : 'arrive'}" data-ts="${Math.round(target)}">⏱️ ${h(toLeave ? 'timerLeave' : 'timerArrive')}</button>`;
+}
+
 function morningCard() {
   const c = activeFlow();
   if (!c) return '';
@@ -241,8 +272,11 @@ function morningCard() {
       ${hint ? hintBox(c, hint) : ''}
       <h3>${esc(title)}</h3>
       <p>${esc(body)}</p>
+      ${stage && countdownLine(c) ? `<p class="countdown">⏳ ${esc(countdownLine(c))}</p>` : ''}
       ${eta ? `<p class="pill ${eta.cls}">${esc(eta.text)}</p>` : ''}
       ${stage ? `<button class="primary block big-btn" data-morning="${stage}">✅ ${h('mBtn_' + stage)}</button>` : ''}
+      ${timerButton(c)}
+      ${['woke', 'ready', 'left'].includes(stage) && (p.mode === 'car' || p.mode === 'ride') ? `<a class="btn block" target="_blank" rel="noopener" href="${esc(mapsLink(homePlace(), p.place, 'driving'))}">${h('checkTraffic')}</a>` : ''}
       ${stage === 'left' && p.mode === 'ride' ? `<button class="block" data-go="trip">${h('mOrderRide')}</button>` : ''}
       ${stage ? notifyControls() : ''}
       ${senseOffer(c)}
@@ -277,6 +311,13 @@ function meetingCard() {
 
 function bindMorning(el) {
   el.querySelectorAll('[data-morning]').forEach((b) => b.onclick = () => confirmStage(b.dataset.morning));
+  el.querySelectorAll('[data-timer]').forEach((b) => b.onclick = () => {
+    const sec = (Number(b.dataset.ts) - Date.now()) / 1000;
+    if (sec < 30) { toast(t('timerPassed')); render(); return; }
+    const c = activeFlow();
+    const place = c ? c.p.place.label : '';
+    window.location.href = timerLink(sec, t(b.dataset.timer === 'leave' ? 'timerMsgLeave' : 'timerMsgArrive', { place }));
+  });
   el.querySelectorAll('[data-auto]').forEach((b) => b.onclick = () => confirmStage(b.dataset.auto, undefined, +b.dataset.ago));
   const sb = $('#m-sense', el);
   if (sb) sb.onclick = () => locate((pos) => {
@@ -314,6 +355,7 @@ function confirmStage(stage, key, ago = 0) {
       if (s === stage) break;
     }
   }
+  if (stage === 'arrived') logTrip(c);          // remember how long this trip really took
   saveState();
   if (navigator.vibrate && navigator.userActivation && navigator.userActivation.hasBeenActive) navigator.vibrate(40);
   clearNotifications();
