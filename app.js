@@ -69,6 +69,9 @@ const DEFAULT_STATE = {
     accent: 'navy',
     accentChosen: false,
     name: '',
+    nickname: '',
+    nickAsked: false,
+    job: '',           /* optional; only changes the wording of messages */
     prepMin: 45,
     bufferMin: 10,
     meetRemindMin: 10,
@@ -128,6 +131,7 @@ function mergeDefaults(s) {
 function saveState() {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
   catch (e) { memoryFallback = state; }
+  if (typeof syncInvites === 'function' && typeof state !== 'undefined') syncInvites();
 }
 
 let state = loadState();
@@ -141,7 +145,7 @@ function t(key, vars) {
   const moods = typeof MOODS !== 'undefined' && (MOODS[state.settings.lang] || MOODS.ar);
   if (moods && Array.isArray(moods[key])) {
     s = pickMood(moods[key], key, vars);
-    vars = { name: state.settings.name, ...vars };
+    vars = { name: callName(), ...vars };
   }
   if (vars) s = s.replace(/\{(\w+)\}/g, (m, k) => (vars[k] ?? m));
   if (s.includes('{cur}')) s = s.replace(/\{cur\}/g, currencySymbol());
@@ -379,6 +383,23 @@ function timerLink(seconds, label) {
   return `intent:#Intent;action=android.intent.action.SET_TIMER;i.android.intent.extra.alarm.LENGTH=${s};S.android.intent.extra.alarm.MESSAGE=${encodeURIComponent(label)};B.android.intent.extra.alarm.SKIP_UI=false;end`;
 }
 
+/** The Android app's own clock plugin (null in a normal browser, where the links above are used instead). */
+function nativeClock() {
+  const c = window.Capacitor;
+  return (c && c.isNativePlatform && c.isNativePlatform() && c.Plugins && c.Plugins.NativeClock) || null;
+}
+
+/** Sets a real alarm through the app. Returns true if the Clock app took it. */
+async function nativeAlarm(min, label) {
+  const m = wrap(min);
+  try { await nativeClock().setAlarm({ hour: Math.floor(m / 60), minutes: m % 60, message: label }); return true; } catch (e) { return false; }
+}
+
+async function nativeTimer(seconds, label) {
+  const s = Math.min(86400, Math.max(1, Math.round(seconds)));
+  try { await nativeClock().setTimer({ seconds: s, message: label }); return true; } catch (e) { return false; }
+}
+
 function alarmLink(min, label) {
   const m = wrap(min);
   return `intent:#Intent;action=android.intent.action.SET_ALARM;i.android.intent.extra.alarm.HOUR=${Math.floor(m / 60)};i.android.intent.extra.alarm.MINUTES=${m % 60};S.android.intent.extra.alarm.MESSAGE=${encodeURIComponent(label)};B.android.intent.extra.alarm.SKIP_UI=false;end`;
@@ -388,10 +409,17 @@ function alarmLink(min, label) {
 
 function $(sel, root = document) { return root.querySelector(sel); }
 
+/** Once, for people who gave their name before nicknames existed. */
+function nickCard() {
+  const s = state.settings;
+  if (s.nickname || s.nickAsked || !nickIdeas(s.name).length) return '';
+  return `<div class="card"><h3>${h('nickLabel')}</h3>${nickChips(s.name, '')}<button class="link small" data-nick-skip>${esc(s.name)} ✔</button></div>`;
+}
+
 function render() {
   const s = state.settings;
   const hr = new Date().getHours();
-  $('#greeting').textContent = s.name ? t(hr >= 4 && hr < 12 ? 'greetMorning' : 'greet', { g: greetWord(), name: s.name }) : t('appName');
+  $('#greeting').textContent = callName() ? t(hr >= 4 && hr < 12 ? 'greetMorning' : 'greet', { g: greetWord(), name: callName() }) : t('appName');
   const d = new Date();
   $('#today-label').textContent = `${dayName(d.getDay())} ${shortDate(d)}`;
   document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.view === currentView));
@@ -409,7 +437,7 @@ function renderHome() {
   const el = $('#view-home');
   const s = state.settings;
   const up = upcomingPlan();
-  let html = noteCard() + morningCard() + meetingCard() + fareCard() + weatherCard();
+  let html = noteCard() + jobCard() + nickCard() + morningCard() + meetingCard() + fareCard() + weatherCard();
 
   if (!s.accentChosen) {
     html += `<div class="card"><h3>${h('pickColor')}</h3>
@@ -423,7 +451,7 @@ function renderHome() {
   }
 
   if (!up) {
-    html += `<div class="card empty"><h3>${h('emptyTitle')}</h3>
+    html += `${!state.activities.length ? `<div class="card accent"><p>${esc(inviteText())}</p></div>` : ''}<div class="card empty"><h3>${h('emptyTitle')}</h3>
       <p class="muted">${h('emptyBody')}</p>
       <div class="btn-row"><button class="primary" id="quick-work">${h('quickWork')}</button></div>
       <button class="block" data-go="schedule">${h('addOther')}</button></div>`;
@@ -434,7 +462,7 @@ function renderHome() {
     html += `<div class="card accent">
         <div class="between"><strong>⏰ ${h('alarmFor', { day: dayLabel(up.offset, p.date) })}</strong><span class="big">${fmt(p.wake)}</span></div>
         <p class="muted small">${h(isAndroid ? 'alarmHintAndroid' : 'alarmHintOther')}</p>
-        ${isAndroid ? `<a class="btn primary block" data-alarm="${esc(fmt(p.wake))}" href="${esc(alarmLink(p.wake, t('alarmMsg', { title: p.anchor.title })))}">${h('setAlarm')}</a>` : ''}
+        ${isAndroid ? `<a class="btn primary block" data-alarm="${esc(fmt(p.wake))}" data-min="${Math.round(p.wake)}" data-msg="${esc(t('alarmMsg', { title: p.anchor.title }))}" href="${esc(alarmLink(p.wake, t('alarmMsg', { title: p.anchor.title })))}">${h('setAlarm')}</a>` : ''}
       </div>
       <div class="card stack">
         <p class="muted">${h('toArrive', { place: p.place.label, time: fmt(p.start) })}</p>
@@ -458,6 +486,9 @@ function renderHome() {
   bindFare(el);
   bindBackup(el);
   bindHabits(el);
+  el.querySelectorAll('[data-nick]').forEach((b) => b.onclick = () => { s.nickname = b.dataset.nick; saveState(); render(); });
+  const skip = $('[data-nick-skip]', el);
+  if (skip) skip.onclick = () => { s.nickAsked = true; saveState(); render(); };
   const qw = $('#quick-work', el);
   if (qw) qw.onclick = () => openActivity(null);
 }
@@ -787,7 +818,10 @@ function renderSettings() {
       <p class="muted small" style="margin-top:10px">${h('color')} · ${h('color_' + s.accent)}</p>
       ${accentPicker()}
     </div>
-    <div class="card"><label style="margin-top:0">${h('yourName')}<input data-setting-text="name" value="${esc(s.name)}" placeholder="${h('namePh')}"></label></div>
+    <div class="card"><label style="margin-top:0">${h('yourName')}<input data-setting-text="name" value="${esc(s.name)}" placeholder="${h('namePh')}"></label>
+      <label>${h('nickLabel')}<input data-setting-text="nickname" value="${esc(s.nickname)}" placeholder="${h('nickPh')}"></label>
+      ${nickChips(s.name, s.nickname)}
+      <label>${h('jobLabel')}${jobSelect('data-setting-text="job"', s.job)}</label></div>
     ${loc('home')}
     ${loc('work')}
     <div class="card"><h3>${h('yourTime')}</h3>
@@ -826,6 +860,7 @@ function renderSettings() {
   const el = $('#view-settings');
   el.querySelectorAll('[data-lang]').forEach((b) => b.onclick = () => setLang(b.dataset.lang));
   el.querySelectorAll('[data-theme]').forEach((b) => b.onclick = () => setTheme(b.dataset.theme));
+  el.querySelectorAll('[data-nick]').forEach((b) => b.onclick = () => { draftSet('nickname', b.dataset.nick); render(); });
   bindAccentPicker(el);
   bindBackup(el);
   // Number and text fields only fill the draft (on every keystroke); the Save button writes it.
@@ -1089,3 +1124,5 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
 }
 initBackup();
 initMorning();
+if (callName()) { if (!state.activities.length) askNotifications(); } else showWelcome();
+syncInvites();

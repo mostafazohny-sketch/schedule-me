@@ -112,7 +112,7 @@ const MOODS = {
 
 /** Same pick all day for the same message and numbers; a different one on other days. */
 function pickMood(list, key, vars) {
-  const name = state.settings.name;
+  const name = callName();
   const usable = name ? list : list.filter((s) => !s.includes('{name}'));
   const seed = `${dateKey(new Date())}|${key}|${vars ? Object.values(vars).join(',') : ''}`;
   let h = 0;

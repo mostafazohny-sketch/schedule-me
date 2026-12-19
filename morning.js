@@ -200,8 +200,8 @@ function nightCard(c) {
   const left = (wakeAt - now) / MS_MIN;
   const tone = left > SLEEP_GOOD_H * 60 ? ['ok', 'nEarly'] : left > SLEEP_LOW_H * 60 ? ['warn', 'nGoSleep'] : ['bad', 'nLateSleep'];
   const alarm = isAndroid
-    ? `<div class="btn-row"><a class="btn" data-alarm="${esc(fmt(p.wake))}" href="${esc(alarmLink(p.wake, t('alarmMsg', { title: p.anchor.title })))}">⏰ ${h('setAlarm')}</a>
-       <a class="btn" data-alarm="${esc(fmt(p.wake + REWAKE_MIN[0]))}" href="${esc(alarmLink(p.wake + REWAKE_MIN[0], t('alarmMsg', { title: p.anchor.title })))}">${h('backupAlarm')}</a></div>` : '';
+    ? `<div class="btn-row"><a class="btn" data-alarm="${esc(fmt(p.wake))}" data-min="${Math.round(p.wake)}" data-msg="${esc(t('alarmMsg', { title: p.anchor.title }))}" href="${esc(alarmLink(p.wake, t('alarmMsg', { title: p.anchor.title })))}">⏰ ${h('setAlarm')}</a>
+       <a class="btn" data-alarm="${esc(fmt(p.wake + REWAKE_MIN[0]))}" data-min="${Math.round(p.wake + REWAKE_MIN[0])}" data-msg="${esc(t('alarmMsg', { title: p.anchor.title }))}" href="${esc(alarmLink(p.wake + REWAKE_MIN[0], t('alarmMsg', { title: p.anchor.title })))}">${h('backupAlarm')}</a></div>` : '';
   return `<div class="card morning night">
       <h3>${h('nTitle')}</h3>
       <p>${h('nBody', { time: fmt(p.wake), sleep: durText(left) })}</p>
@@ -320,7 +320,9 @@ function bindMorning(el) {
     if (sec < 30) { toast(t('timerPassed')); render(); return; }
     const c = activeFlow();
     const place = c ? c.p.place.label : '';
-    window.location.href = timerLink(sec, t(b.dataset.timer === 'leave' ? 'timerMsgLeave' : 'timerMsgArrive', { place }));
+    const msg = t(b.dataset.timer === 'leave' ? 'timerMsgLeave' : 'timerMsgArrive', { place });
+    if (nativeClock()) { nativeTimer(sec, msg).then((ok) => { if (!ok) toast(t('timerFail')); }); return; }
+    window.location.href = timerLink(sec, msg);
   });
   el.querySelectorAll('[data-auto]').forEach((b) => b.onclick = () => confirmStage(b.dataset.auto, undefined, +b.dataset.ago));
   const sb = $('#m-sense', el);
@@ -417,6 +419,9 @@ async function clearNotifications() {
 async function nudge(sent, key, title, body, opt = {}) {
   if (sent.includes(key)) return;
   sent.push(key);
+  const jobPart = jobPartFor(key);
+  const extra = jobPart ? jobLine(jobPart) : '';
+  if (extra) body = body ? `${body} ${extra}` : extra;
   state.lastNote = { title, body: body || '', ts: Date.now(), dismissed: false };
   saveState();
   if (currentView === 'home' && !dlg.open) render();
@@ -511,6 +516,11 @@ function watchAlarmButtons() {
   document.addEventListener('click', (e) => {
     const a = e.target.closest && e.target.closest('[data-alarm]');
     if (!a) return;
+    if (nativeClock()) {                       // inside the Android app: set the real alarm directly
+      e.preventDefault();
+      nativeAlarm(Number(a.dataset.min), a.dataset.msg || '').then((ok) => { if (!ok) toast(t('alarmFallback', { time: a.dataset.alarm })); });
+      return;
+    }
     alarmLeft = false;
     setTimeout(() => { if (!alarmLeft && !document.hidden) toast(t('alarmFallback', { time: a.dataset.alarm })); }, 1800);
   });
