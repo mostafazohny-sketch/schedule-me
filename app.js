@@ -33,6 +33,16 @@ const CALENDAR_ICON = `<svg class="cal" viewBox="0 0 24 24" width="22" height="2
   <path d="M7.5 2.5v3M16.5 2.5v3" stroke="#1e3a8a" stroke-width="1.8" stroke-linecap="round"/>
   <g fill="#93c5fd"><rect x="6" y="12" width="3" height="2.6" rx=".6"/><rect x="10.5" y="12" width="3" height="2.6" rx=".6"/><rect x="15" y="12" width="3" height="2.6" rx=".6"/>
   <rect x="6" y="16.3" width="3" height="2.6" rx=".6"/><rect x="10.5" y="16.3" width="3" height="2.6" rx=".6" fill="#f59e0b"/><rect x="15" y="16.3" width="3" height="2.6" rx=".6"/></g></svg>`;
+/* Bottom bar: line icons (one color each, so the open tab shows by color and its pill). 'add' is the + button, not a tab. */
+const TABS = ['home', 'habits', 'add', 'trip', 'settings'];
+const svgIco = (d) => `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const TAB_ICON = {
+  home: svgIco('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>'),
+  habits: svgIco('<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>'),
+  add: svgIco('<path d="M12 5v14M5 12h14"/>'),
+  trip: svgIco('<path d="M5 15V11l2-5h10l2 5v4"/><path d="M3 15h18v3H3z"/><path d="M7 18v2M17 18v2"/>'),
+  settings: svgIco('<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/>'),
+};
 const THEME_ORDER = ['auto', 'light', 'dark'];
 const THEME_ICON = { auto: '📱', light: '☀️', dark: '🌙' };
 const RIDE_APPS = [
@@ -95,6 +105,8 @@ const DEFAULT_STATE = {
     fuelPer100: 8,        /* litres per 100 km */
     askFare: true,        /* ask for the fare after a public-transport trip */
     weather: true,
+    showPrayers: true,    /* prayer times as thin lines on the Today timeline */
+    tourDone: false,      /* the first-run tour was seen (or skipped) */
   },
   activities: [],
   habits: [],
@@ -132,6 +144,7 @@ function saveState() {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
   catch (e) { memoryFallback = state; }
   if (typeof syncInvites === 'function' && typeof state !== 'undefined') syncInvites();
+  if (typeof syncNudges === 'function' && typeof state !== 'undefined') syncNudges();     // Android app: book the phone notifications again
 }
 
 let state = loadState();
@@ -169,16 +182,10 @@ function applyLangAndTheme() {
   root.style.setProperty('--accent-bg', accentBg);
   document.querySelector('meta[name=theme-color]').content = dark ? '#1b1e24' : accent;
 
-  const lb = $('#lang-btn');
-  lb.textContent = t('switchLang');
-  lb.setAttribute('aria-label', t('switchLangLabel'));
-  const tb = $('#theme-btn');
-  tb.textContent = THEME_ICON[theme];
-  tb.setAttribute('aria-label', `${t('themeLabel')}: ${t('theme' + theme[0].toUpperCase() + theme.slice(1))}`);
-  tb.title = tb.getAttribute('aria-label');
-
-  $('#tabs').innerHTML = [['home', '⏰'], ['schedule', CALENDAR_ICON], ['trip', '🚗'], ['settings', '⚙️']]
-    .map(([v, ico]) => `<button data-view="${v}"><span class="ico" aria-hidden="true">${ico}</span>${h('nav_' + v)}</button>`).join('');
+  $('#tabs').setAttribute('aria-label', t('navLabel'));
+  $('#tabs').innerHTML = TABS.map((v) => v === 'add'
+    ? `<div class="tab-add-wrap"><button class="tab-add" data-action="add" aria-label="${h('qaTitle')}">${TAB_ICON.add}</button></div>`
+    : `<button data-view="${v}"><span class="ico" aria-hidden="true">${TAB_ICON[v]}</span><span class="lbl">${h('nav_' + v)}</span></button>`).join('');
   buildActivityForm();
 }
 
@@ -419,12 +426,18 @@ function nickCard() {
 function render() {
   const s = state.settings;
   const hr = new Date().getHours();
-  $('#greeting').textContent = callName() ? t(hr >= 4 && hr < 12 ? 'greetMorning' : 'greet', { g: greetWord(), name: callName() }) : t('appName');
   const d = new Date();
-  $('#today-label').textContent = `${dayName(d.getDay())} ${shortDate(d)}`;
-  document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.view === currentView));
+  const hello = callName() ? t(hr >= 4 && hr < 12 ? 'greetMorning' : 'greet', { g: greetWord(), name: callName() }) : t('appName');
+  $('#greeting').textContent = `${hello} · ${dayName(d.getDay())} ${shortDate(d)}`;
+  $('#page-title').textContent = t('title_' + currentView);
+  document.querySelectorAll('.tabs button[data-view]').forEach((b) => {
+    const on = b.dataset.view === currentView;
+    b.classList.toggle('active', on);
+    if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  });
   document.querySelectorAll('.view').forEach((v) => { v.hidden = v.id !== `view-${currentView}`; });
-  ({ home: renderHome, schedule: renderSchedule, trip: renderTrip, settings: renderSettings })[currentView]();
+  ({ home: renderHome, habits: renderHabits, trip: renderTrip, settings: renderSettings })[currentView]();
+  if (typeof tourOpen === 'function' && tourOpen()) placeTour();
 }
 
 function go(view) {
@@ -436,61 +449,32 @@ function go(view) {
 function renderHome() {
   const el = $('#view-home');
   const s = state.settings;
-  const up = upcomingPlan();
-  let html = noteCard() + jobCard() + nickCard() + morningCard() + meetingCard() + fareCard() + weatherCard();
-
-  if (!s.accentChosen) {
-    html += `<div class="card"><h3>${h('pickColor')}</h3>
-      <p class="muted small">${h('pickColorHint')}</p>${accentPicker()}</div>`;
-  }
-
-  if (!s.name || s.home.lat == null) {
-    html += `<div class="card"><h3>${h('welcomeTitle')}</h3>
-      <p class="muted">${h('welcomeBody')}</p>
-      <button class="block" data-go="settings">${h('openSettings')}</button></div>`;
-  }
-
-  if (!up) {
-    html += `${!state.activities.length ? `<div class="card accent"><p>${esc(inviteText())}</p></div>` : ''}<div class="card empty"><h3>${h('emptyTitle')}</h3>
-      <p class="muted">${h('emptyBody')}</p>
-      <div class="btn-row"><button class="primary" id="quick-work">${h('quickWork')}</button></div>
-      <button class="block" data-go="schedule">${h('addOther')}</button></div>`;
+  const d = addDays(new Date(), selDay);
+  const isToday = selDay === 0;
+  let html = weekStrip();
+  if (isToday) {
+    html += noteCard() + meetingCard() + nextCard();
+    // Small one-off cards (each shows only when it applies).
+    if (!s.name || s.home.lat == null) {
+      html += `<div class="card notice"><div class="grow"><strong>${h('welcomeTitle')}</strong><p class="muted small">${h('welcomeBody')}</p></div>
+        <button class="mini" data-go="settings">${h('openSettings')}</button></div>`;
+    }
+    html += jobCard() + nickCard() + fareCard() + backupReminder();
+    html += `<h2>${h('tlTitleToday')}</h2>`;
   } else {
-    const p = up.plan;
-    const breakdown = [['prep', s.prepMin], ...p.travel.parts, ['buffer', s.bufferMin]]
-      .map(([k, n]) => t('partLine', { name: t('part_' + k), n })).join(' · ');
-    html += `<div class="card accent">
-        <div class="between"><strong>⏰ ${h('alarmFor', { day: dayLabel(up.offset, p.date) })}</strong><span class="big">${fmt(p.wake)}</span></div>
-        <p class="muted small">${h(isAndroid ? 'alarmHintAndroid' : 'alarmHintOther')}</p>
-        ${isAndroid ? `<a class="btn primary block" data-alarm="${esc(fmt(p.wake))}" data-min="${Math.round(p.wake)}" data-msg="${esc(t('alarmMsg', { title: p.anchor.title }))}" href="${esc(alarmLink(p.wake, t('alarmMsg', { title: p.anchor.title })))}">${h('setAlarm')}</a>` : ''}
-      </div>
-      <div class="card stack">
-        <p class="muted">${h('toArrive', { place: p.place.label, time: fmt(p.start) })}</p>
-        <div class="between"><h3>${h('leaveAt', { time: fmt(p.leave) })}</h3><span class="pill ok">${MODE_ICON[p.mode]} ${h('mode_' + p.mode)}</span></div>
-        <p class="muted small">${esc(breakdown)}</p>
-        ${p.mode !== 'none' ? `<button class="primary block" data-go="trip">${h('planTrip')}</button>` : ''}
-      </div>`;
+    html += `<h2 class="cap">${esc(selDay === 1 ? t('tomorrow') : dayName(d.getDay()))} <span class="muted small">${esc(shortDate(d))}</span></h2>${dayPlanLine(d)}`;
   }
-
-  html += backupReminder();
-  const now = new Date();
-  const today = activitiesOn(now);
-  html += `<h2>${h('todaySchedule')}</h2><div class="card">`;
-  html += today.length ? today.map((a) => activityRow(a, now.getDay())).join('') : `<p class="muted">${h('nothingToday')}</p>`;
-  html += '</div>';
-  html += habitsCard();
+  html += timeline(d, isToday);
+  if (isToday) html += weatherCard();
   el.innerHTML = html;
 
-  bindAccentPicker(el);
+  bindWeek(el);
   bindMorning(el);
   bindFare(el);
   bindBackup(el);
-  bindHabits(el);
   el.querySelectorAll('[data-nick]').forEach((b) => b.onclick = () => { s.nickname = b.dataset.nick; saveState(); render(); });
   const skip = $('[data-nick-skip]', el);
   if (skip) skip.onclick = () => { s.nickAsked = true; saveState(); render(); };
-  const qw = $('#quick-work', el);
-  if (qw) qw.onclick = () => openActivity(null);
 }
 
 function activityRow(a, dow) {
@@ -505,23 +489,10 @@ function activityRow(a, dow) {
   </div>`;
 }
 
-function renderSchedule() {
-  const el = $('#view-schedule');
-  let html = `<button class="primary block" id="add-activity">${h('addActivity')}</button>
-    <button class="block" id="import-activities">📥 ${h('impOpen')}</button>`;
-  for (let i = 0; i < 7; i++) {
-    const d = addDays(new Date(), i);
-    const acts = activitiesOn(d);
-    const title = i === 0 ? t('today') : i === 1 ? t('tomorrow') : dayName(d.getDay());
-    const date = shortDate(d);
-    const sub = i < 2 ? `${dayName(d.getDay())} ${date}` : date;
-    html += `<h2 class="cap">${esc(title)} <span class="muted small">${esc(sub)}</span></h2>`;
-    html += `<div class="card">${acts.length ? acts.map((a) => activityRow(a, d.getDay())).join('') : `<p class="muted">${h('freeDay')}</p>`}</div>`;
-  }
-  html += habitsSection();
-  el.innerHTML = html;
-  $('#add-activity', el).onclick = () => openActivity(null);
-  $('#import-activities', el).onclick = openImport;
+/** Habits tab: today's ticks, then the list to add or edit. */
+function renderHabits() {
+  const el = $('#view-habits');
+  el.innerHTML = habitsCard() + habitsSection();
   bindHabits(el);
 }
 
@@ -530,7 +501,7 @@ function renderTrip() {
   const up = upcomingPlan();
   if (!up) {
     el.innerHTML = `<div class="card empty"><h3>${h('noTrip')}</h3><p class="muted">${h('noTripBody')}</p>
-      <button class="block" data-go="schedule">${h('openSchedule')}</button></div>`;
+      <button class="block" data-quick-add>${h('firstAdd')}</button></div>`;
     return;
   }
   const p = up.plan;
@@ -794,6 +765,17 @@ function askUnsaved(proceed, onStay) {
   d.showModal();
 }
 
+/* Settings groups: which ones are open (kept while the app runs, so a redraw doesn't close them). */
+const openGroups = new Set();
+let groupsTouched = false;
+const GROUP_ICON = {
+  appearance: svgIco('<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/>'),
+  profile: svgIco('<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/>'),
+  places: svgIco('<path d="M12 21s-7-6.2-7-12a7 7 0 0 1 14 0c0 5.8-7 12-7 12z"/><circle cx="12" cy="9" r="2.5"/>'),
+  time: svgIco('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
+  commute: TAB_ICON.trip,
+};
+
 function renderSettings() {
   renderingSettings = true;
   const s = effectiveSettings();
@@ -809,28 +791,33 @@ function renderSettings() {
   const seg = (name, options, current) => `<div class="seg" role="radiogroup">${options.map(([v, label]) =>
     `<button role="radio" aria-checked="${v === current}" class="${v === current ? 'on' : ''}" data-${name}="${v}">${label}</button>`).join('')}</div>`;
 
+  const grp = (key, body) => `<details class="group" data-group="${key}" ${openGroups.has(key) ? 'open' : ''}>
+      <summary><span class="grp-ico" aria-hidden="true">${GROUP_ICON[key]}</span><span class="grow"><strong>${h('grp_' + key)}</strong>
+      <span class="muted small">${h('grpSub_' + key)}</span></span></summary><div class="grp-body">${body}</div></details>`;
+  if (!openGroups.size && state.settings.home.lat == null && !groupsTouched) openGroups.add('places');
+
   $('#view-settings').innerHTML = `
-    <div class="card"><h3>${h('appearance')}</h3>
+    ${grp('appearance', `<div class="card">
       <p class="muted small">${h('language')}</p>
       ${seg('lang', [['ar', 'العربية'], ['en', 'English']], s.lang)}
       <p class="muted small" style="margin-top:10px">${h('theme')}</p>
       ${seg('theme', THEME_ORDER.map((v) => [v, `${THEME_ICON[v]} ${h('theme' + v[0].toUpperCase() + v.slice(1))}`]), s.theme)}
       <p class="muted small" style="margin-top:10px">${h('color')} · ${h('color_' + s.accent)}</p>
       ${accentPicker()}
-    </div>
-    <div class="card"><label style="margin-top:0">${h('yourName')}<input data-setting-text="name" value="${esc(s.name)}" placeholder="${h('namePh')}"></label>
+    </div>`)}
+    ${grp('profile', `<div class="card"><label style="margin-top:0">${h('yourName')}<input data-setting-text="name" value="${esc(s.name)}" placeholder="${h('namePh')}"></label>
       <label>${h('nickLabel')}<input data-setting-text="nickname" value="${esc(s.nickname)}" placeholder="${h('nickPh')}"></label>
       ${nickChips(s.name, s.nickname)}
-      <label>${h('jobLabel')}${jobSelect('data-setting-text="job"', s.job)}</label></div>
-    ${loc('home')}
-    ${loc('work')}
-    <div class="card"><h3>${h('yourTime')}</h3>
+      <label>${h('jobLabel')}${jobSelect('data-setting-text="job"', s.job)}</label></div>`)}
+    ${grp('places', loc('home') + loc('work'))}
+    ${grp('time', `<div class="card">
       <div class="row2">
         <label>${h('prepMin')}${numInput('prepMin', s.prepMin)}</label>
         <label>${h('bufferMin')}${numInput('bufferMin', s.bufferMin)}</label>
       </div>
-      <label>${h('meetRemindMin')}${numInput('meetRemindMin', s.meetRemindMin)}</label></div>
-    <div class="card"><h3>${h('commute')}</h3>
+      <label>${h('meetRemindMin')}${numInput('meetRemindMin', s.meetRemindMin)}</label>
+      <label class="check"><input type="checkbox" data-setting-bool="showPrayers" ${s.showPrayers !== false ? 'checked' : ''}> ${h('showPrayersSetting')}</label></div>`)}
+    ${grp('commute', `<div class="card">
       <label>${h('usualMode')}
         <select data-setting-text="mode">${ALL_MODES.map((m) => `<option value="${m}" ${s.mode === m ? 'selected' : ''}>${h('mode_' + m)}</option>`).join('')}</select></label>
       ${(modesShown.has('ride') || modesShown.has('transit')) ? `<label>${h('currency')}<select data-setting-text="currency">
@@ -848,16 +835,22 @@ function renderSettings() {
       <label class="check"><input type="checkbox" data-setting-bool="weather" ${s.weather !== false ? 'checked' : ''}> ${h('weatherSetting')}</label>
       <label>${h('tempUnitLabel')}<select data-setting-text="tempUnit">
         <option value="c" ${s.tempUnit !== 'f' ? 'selected' : ''}>${h('tempC')}</option><option value="f" ${s.tempUnit === 'f' ? 'selected' : ''}>${h('tempF')}</option></select></label>
-      <button type="button" class="link small" data-more-modes>${h(settingsShowAll ? 'fewerModes' : 'moreModes')}</button></div>
+      <button type="button" class="link small" data-more-modes>${h(settingsShowAll ? 'fewerModes' : 'moreModes')}</button></div>`)}
     <div class="card save-bar" data-save-bar data-dirty="${settingsDirty()}">
       <p class="small" data-save-status>${h(settingsDirty() ? 'unsavedStatus' : 'savedStatus')}</p>
       <button type="button" class="primary block" data-save-settings ${settingsDirty() ? '' : 'disabled'}>💾 ${h('saveSettings')}</button>
     </div>
     ${backupCard()}
+    <div class="card notice"><div class="grow"><strong>${h('tourAgainT')}</strong><p class="muted small">${h('tourAgainB')}</p></div>
+      <button class="mini" data-tour-again>${h('tourAgainBtn')}</button></div>
     <p class="muted small" style="text-align:center;margin:10px 0">${h('privacy')}</p>`;
   renderingSettings = false;
 
   const el = $('#view-settings');
+  el.querySelectorAll('details[data-group]').forEach((g) => g.ontoggle = () => {
+    groupsTouched = true;
+    if (g.open) openGroups.add(g.dataset.group); else openGroups.delete(g.dataset.group);
+  });
   el.querySelectorAll('[data-lang]').forEach((b) => b.onclick = () => setLang(b.dataset.lang));
   el.querySelectorAll('[data-theme]').forEach((b) => b.onclick = () => setTheme(b.dataset.theme));
   el.querySelectorAll('[data-nick]').forEach((b) => b.onclick = () => { draftSet('nickname', b.dataset.nick); render(); });
@@ -1096,16 +1089,17 @@ form.addEventListener('submit', (ev) => {
 /* ============ Wiring ============ */
 
 $('#tabs').addEventListener('click', (e) => {
+  if (e.target.closest('[data-action="add"]')) { openQuickAdd(); return; }
   const b = e.target.closest('button[data-view]');
-  if (b) go(b.dataset.view);
+  if (b) { if (b.dataset.view === 'home') selDay = 0; go(b.dataset.view); }
 });
-$('#lang-btn').onclick = () => setLang(state.settings.lang === 'ar' ? 'en' : 'ar');
-$('#theme-btn').onclick = () => setTheme(THEME_ORDER[(THEME_ORDER.indexOf(state.settings.theme) + 1) % THEME_ORDER.length]);
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyLangAndTheme());
 
 document.addEventListener('click', (e) => {
   const g = e.target.closest('[data-go]');
   if (g) { go(g.dataset.go); return; }
+  if (e.target.closest('[data-quick-add]')) { openQuickAdd(); return; }
+  if (e.target.closest('[data-tour-again]')) { startTour(); return; }
   if (e.target.closest('a')) return;
   const row = e.target.closest('[data-edit]');
   if (row) openActivity(row.dataset.edit);
@@ -1117,12 +1111,14 @@ document.addEventListener('keydown', (e) => {
 
 applyLangAndTheme();
 render();
-setInterval(() => { if (currentView === 'home' && !dlg.open) render(); }, 60000);
+setInterval(() => { if (currentView === 'home' && !dlg.open && !tourOpen()) render(); }, 60000);
 
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 initBackup();
 initMorning();
-if (callName()) { if (!state.activities.length) askNotifications(); } else showWelcome();
+// Android app: ask for notifications (until answered; Android itself stops asking after two refusals), then book them.
+if (callName()) { askNotifications(); if (!state.settings.tourDone) setTimeout(() => startTour(), 700); } else showWelcome();
 syncInvites();
+initNativeNotify();

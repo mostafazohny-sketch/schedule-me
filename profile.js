@@ -165,9 +165,13 @@ async function syncInvites() {
 async function askNotifications() {
   const ln = nativePlugin('LocalNotifications');
   if (!ln) return;
-  try { await ln.requestPermissions(); } catch (e) { /* refused */ }
+  try {
+    const p = await ln.checkPermissions();
+    if (p.display === 'prompt' || p.display === 'prompt-with-rationale') await ln.requestPermissions();
+  } catch (e) { /* refused */ }
   inviteSignature = '';
   syncInvites();
+  if (typeof nnAskPermission === 'function') { nnPerm = null; syncNudgesNow().then(() => render()); }
 }
 
 /* ---------- First run ---------- */
@@ -208,7 +212,8 @@ function showWelcome() {
       d.close(); d.remove();
       render();
       askNotifications();
-      if (!state.activities.length) openActivity();
+      // The tour first, on the real screens; then, with an empty schedule, the + sheet to add the first thing.
+      startTour(() => { if (!state.activities.length) openQuickAdd(); });
     };
   };
   d.addEventListener('cancel', (e) => e.preventDefault());      // the name is required

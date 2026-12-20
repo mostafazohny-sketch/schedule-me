@@ -182,6 +182,7 @@ function senseOffer(c) {
 /* ---------- Cards ---------- */
 
 function notifyControls() {
+  if (typeof nnOn === 'function' && nnOn()) return nnControls();      // Android app: native notifications (native-notify.js)
   if (!('Notification' in window)) return '';
   if (Notification.permission === 'default') return `<button class="block" id="m-notify">🔔 ${h('mEnableNotif')}</button>`;
   if (Notification.permission === 'denied') return `<p class="muted small">${h('mNotifDenied')}</p>`;
@@ -337,6 +338,7 @@ function bindMorning(el) {
     const c = activeFlow();
     if (c) { delete c.f.done[b.dataset.morningUndo]; saveState(); render(); }
   });
+  if (typeof bindNativeNotify === 'function') bindNativeNotify(el);
   const nb = $('#m-notify', el);
   if (nb) nb.onclick = async () => { await Notification.requestPermission(); render(); tick(); };
 }
@@ -365,6 +367,7 @@ function confirmStage(stage, key, ago = 0) {
   saveState();
   if (navigator.vibrate && navigator.userActivation && navigator.userActivation.hasBeenActive) navigator.vibrate(40);
   clearNotifications();
+  if (typeof nnClearShown === 'function') nnClearShown();
   if (stage === 'woke') toast(t('tPrepStart', { g: greetWord(), n: state.settings.prepMin, time: fmt(c.n + state.settings.prepMin) }));
   if (stage === 'slept') toast(t('tSlept', { time: fmt(c.p.wake) }));
   if (stage === 'arrived') toast(t(projection(c).late > 2 ? 'arrLate' : 'arrOnTime'));

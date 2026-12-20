@@ -101,7 +101,7 @@ function habitsCard() {
   return `<h2>${h('habitsToday')}</h2><div class="card">${rows}</div>`;
 }
 
-/** Schedule tab section: the habit list, to add or edit. */
+/** Habits tab section: the habit list, to add or edit. */
 function habitsSection() {
   const list = state.habits || [];
   const rows = list.map((x) => `<div class="list-item" data-habit-edit="${esc(x.id)}" role="button" tabindex="0">
@@ -138,9 +138,9 @@ function habitDialog() {
   return d;
 }
 
-function openHabit(id) {
+function openHabit(id, preset = {}) {
   const x = id ? state.habits.find((hb) => hb.id === id) : null;
-  const v = x ? { ...x } : { icon: '✨', title: '', when: 'time', time: '21:00', offset: 30, days: [0, 1, 2, 3, 4, 5, 6] };
+  const v = x ? { ...x } : { icon: '✨', title: '', when: 'time', time: '21:00', offset: 30, days: [0, 1, 2, 3, 4, 5, 6], ...preset };
   const d = habitDialog();
   const presets = x ? '' : `<p class="muted small">${h('habitIdeas')}</p><div class="presets">${HABIT_PRESETS.map((p) =>
     `<button type="button" class="mini" data-preset="${p.key}">${p.icon} ${h('hp_' + p.key)}</button>`).join('')}</div>`;

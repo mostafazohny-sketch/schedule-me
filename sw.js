@@ -1,5 +1,5 @@
-const CACHE = 'gadwelny-v27';
-const FILES = ['./', 'index.html', 'styles.css', 'i18n.js', 'moods.js', 'morning.js', 'backup.js', 'prayer.js', 'importer.js', 'habits.js', 'trips.js', 'weather.js', 'profile.js', 'app.js', 'map.js', 'manifest.webmanifest',
+const CACHE = 'gadwelny-v29';
+const FILES = ['./', 'index.html', 'styles.css', 'i18n.js', 'i18n-ux.js', 'moods.js', 'morning.js', 'backup.js', 'prayer.js', 'importer.js', 'habits.js', 'trips.js', 'weather.js', 'profile.js', 'native-notify.js', 'today.js', 'quickadd.js', 'tour.js', 'app.js', 'map.js', 'manifest.webmanifest',
   'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'favicon-32.png'];
 
 self.addEventListener('install', (e) => {

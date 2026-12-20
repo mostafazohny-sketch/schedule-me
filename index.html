@@ -24,23 +24,21 @@
 </head>
 <body>
 <header class="top">
-  <img class="logo" src="icon-192.png" alt="" width="40" height="40">
+  <img class="logo" src="icon-192.png" alt="" width="36" height="36">
   <div class="grow">
-    <h1 id="greeting">جدولني</h1>
-    <p id="today-label" class="muted"></p>
+    <p id="greeting" class="muted small"></p>
+    <h1 id="page-title">جدولني</h1>
   </div>
-  <button id="lang-btn" class="chip"></button>
-  <button id="theme-btn" class="chip"></button>
 </header>
 
 <main>
   <section id="view-home" class="view"></section>
-  <section id="view-schedule" class="view" hidden></section>
+  <section id="view-habits" class="view" hidden></section>
   <section id="view-trip" class="view" hidden></section>
   <section id="view-settings" class="view" hidden></section>
 </main>
 
-<nav class="tabs" id="tabs"></nav>
+<nav class="tabs" id="tabs" aria-label="الأقسام"></nav>
 
 <dialog id="activity-dialog">
   <form id="activity-form" method="dialog"></form>
@@ -50,6 +48,7 @@
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
 <script src="i18n.js"></script>
+<script src="i18n-ux.js"></script>
 <script src="moods.js"></script>
 <script src="morning.js"></script>
 <script src="backup.js"></script>
@@ -59,6 +58,10 @@
 <script src="trips.js"></script>
 <script src="weather.js"></script>
 <script src="profile.js"></script>
+<script src="native-notify.js"></script>
+<script src="today.js"></script>
+<script src="quickadd.js"></script>
+<script src="tour.js"></script>
 <script src="app.js"></script>
 <script src="map.js"></script>
 </body>
